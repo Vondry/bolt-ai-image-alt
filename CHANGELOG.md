@@ -6,6 +6,29 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.0.6] - 2026-12-11
+
+### Changed
+
+- `public/ai-alt.worker.js` is rebuilt with Vite 8.4, which changed only its bundler helper
+  code; the other files in `public/` are byte-identical to 1.0.5.
+
+### Development
+
+- Dependencies updated. The runtime requirements are unchanged; for development, PHPStan 2.4.0,
+  phpstan-deprecation-rules 2.0.7, phpstan-phpunit 2.1.11, phpstan-strict-rules 2.1.3,
+  Rector 2.9.4, ECS 13.3.25 and extension-installer 1.4.4.
+- Rector skips `DoctrineQueryBuilderSortDirectionRector`: the `\SortDirection` enum it writes
+  comes from `symfony/polyfill-php86`, which only doctrine/orm 3.7+ requires, and Bolt allows
+  doctrine/orm ^3.5. The sort directions stay strings.
+- Build and test tools updated: Vite 8.4.2, Vitest 5.1.2, ESLint 10.16, typescript-eslint 8.75,
+  Prettier 3.10.2, jsdom 31.2 and eslint-config-prettier 10.2.
+- `MissingAltFinder` adds the field labels in a way PHPStan 2.4 can follow; the result is the same.
+- Composer 2.11 no longer installs bolt/core 6.1.10 for development: the api-platform/core
+  versions it allows have security advisories, and the fix (4.4.11) needs Symfony 7.4.
+  `config.policy` lets the development install use them until bolt/core allows the fix;
+  `composer audit` still reports them. Sites that install the extension are not affected.
+
 ## [1.0.5] - 2026-11-23
 
 ### Changed
@@ -80,7 +103,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   generation after upload, a batch page for missing alts, an "AI – please
   review" marker and a UI in 11 languages.
 
-[Unreleased]: https://github.com/Vondry/bolt-ai-image-alt/compare/v1.0.5...HEAD
+[Unreleased]: https://github.com/Vondry/bolt-ai-image-alt/compare/v1.0.6...HEAD
+[1.0.6]: https://github.com/Vondry/bolt-ai-image-alt/compare/v1.0.5...v1.0.6
 [1.0.5]: https://github.com/Vondry/bolt-ai-image-alt/compare/v1.0.4...v1.0.5
 [1.0.4]: https://github.com/Vondry/bolt-ai-image-alt/compare/v1.0.3...v1.0.4
 [1.0.3]: https://github.com/Vondry/bolt-ai-image-alt/compare/v1.0.2...v1.0.3
