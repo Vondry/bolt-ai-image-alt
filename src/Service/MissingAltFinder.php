@@ -84,8 +84,11 @@ class MissingAltFinder
                 continue;
             }
 
-            foreach (array_keys($fields) as $name) {
-                $fields[$name]['label'] = self::fieldLabel($fieldDefinitions, $name);
+            foreach ($fields as $name => $field) {
+                $fields[$name] = [
+                    ...$field,
+                    'label' => self::fieldLabel($fieldDefinitions, $name),
+                ];
             }
 
             $locales = $definition['locales'] ?? null;
