@@ -6,6 +6,23 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.0.7] - 2026-12-20
+
+### Changed
+
+- Requires Twig 3.32 or newer (was 3.30). This rules out the Twig versions with the sandbox and
+  autoescaping vulnerabilities fixed in 3.31.0 and 3.31.1. If your site has an older Twig,
+  update with `-W` (`composer update tomvondracek/bolt-ai-image-alt -W`), otherwise Composer keeps the extension at its current
+  version.
+- The browser files in `public/` are rebuilt with Vite 8.4.4. Their source, Transformers.js and
+  the ONNX Runtime files are unchanged.
+
+### Development
+
+- Development dependencies updated: Rector 2.9.7 and ECS 13.3.27.
+- Build and test tools updated: Vite 8.4.4, ESLint 10.17, typescript-eslint 8.76, Prettier
+  3.10.3 and jsdom 31.3.
+
 ## [1.0.6] - 2026-12-11
 
 ### Changed
@@ -103,7 +120,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   generation after upload, a batch page for missing alts, an "AI – please
   review" marker and a UI in 11 languages.
 
-[Unreleased]: https://github.com/Vondry/bolt-ai-image-alt/compare/v1.0.6...HEAD
+[Unreleased]: https://github.com/Vondry/bolt-ai-image-alt/compare/v1.0.7...HEAD
+[1.0.7]: https://github.com/Vondry/bolt-ai-image-alt/compare/v1.0.6...v1.0.7
 [1.0.6]: https://github.com/Vondry/bolt-ai-image-alt/compare/v1.0.5...v1.0.6
 [1.0.5]: https://github.com/Vondry/bolt-ai-image-alt/compare/v1.0.4...v1.0.5
 [1.0.4]: https://github.com/Vondry/bolt-ai-image-alt/compare/v1.0.3...v1.0.4
