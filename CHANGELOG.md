@@ -6,6 +6,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.0.8] - 2026-12-20
+
 ### Development
 
 - Removed the `config.policy` exception for api-platform/core: the security fixes are now also in
@@ -127,7 +129,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   generation after upload, a batch page for missing alts, an "AI – please
   review" marker and a UI in 11 languages.
 
-[Unreleased]: https://github.com/Vondry/bolt-ai-image-alt/compare/v1.0.7...HEAD
+[Unreleased]: https://github.com/Vondry/bolt-ai-image-alt/compare/v1.0.8...HEAD
+[1.0.8]: https://github.com/Vondry/bolt-ai-image-alt/compare/v1.0.7...v1.0.8
 [1.0.7]: https://github.com/Vondry/bolt-ai-image-alt/compare/v1.0.6...v1.0.7
 [1.0.6]: https://github.com/Vondry/bolt-ai-image-alt/compare/v1.0.5...v1.0.6
 [1.0.5]: https://github.com/Vondry/bolt-ai-image-alt/compare/v1.0.4...v1.0.5
