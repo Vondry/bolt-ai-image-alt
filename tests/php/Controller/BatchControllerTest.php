@@ -9,13 +9,16 @@ use Bolt\Entity\Content;
 use Bolt\Entity\User;
 use Bolt\Security\ContentVoter;
 use Doctrine\DBAL\Driver\AbstractException;
+use Doctrine\DBAL\Exception\DeadlockException;
 use Doctrine\DBAL\Exception\LockWaitTimeoutException;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\DependencyInjection\Container;
 use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
+use Symfony\Component\HttpFoundation\Session\SessionInterface;
 use Symfony\Component\Routing\Generator\UrlGeneratorInterface;
 use Symfony\Component\Security\Core\Authentication\Token\Storage\TokenStorage;
 use Symfony\Component\Security\Core\Authentication\Token\UsernamePasswordToken;
@@ -232,7 +235,9 @@ final class BatchControllerTest extends TestCase
         self::assertSame([
             'missingUrl' => '/ai_alt_missing',
             'saveUrl' => '/ai_alt_save',
+            'tokenUrl' => '/ai_alt_token',
             'csrfToken' => self::TOKEN,
+            'maxAltLength' => 500,
             'contentTypes' => [['slug' => 'pages', 'name' => 'Pages']],
         ], $config['batch']);
         self::assertIsString($this->renderedContext['configJson'] ?? null);
@@ -469,7 +474,7 @@ final class BatchControllerTest extends TestCase
             );
 
         self::assertSame(409, $response->getStatusCode());
-        self::assertSame(['status' => 'error', 'message' => 'The image already has an alt text.'], self::decode($response));
+        self::assertSame(['status' => 'error', 'code' => 'conflict', 'message' => 'The image already has an alt text.'], self::decode($response));
     }
 
     public function testSaveAsksToRetryWhenTheRecordIsLocked(): void
@@ -524,7 +529,7 @@ final class BatchControllerTest extends TestCase
         yield 'filename not string' => [self::payload(['filename' => 5])];
         yield 'alt missing' => [self::payload(['alt' => null])];
         yield 'alt empty after sanitising' => [self::payload(['alt' => ' <br> '])];
-        yield 'alt too long' => [self::payload(['alt' => str_repeat('a', BatchController::MAX_ALT_LENGTH + 1)])];
+        yield 'alt too long' => [self::payload(['alt' => str_repeat('a', AiAltConfig::MAX_LENGTH + 1)])];
         yield 'alt huge before sanitising' => [self::payload(['alt' => str_repeat('<!--', 100_000)])];
     }
 
@@ -554,5 +559,79 @@ final class BatchControllerTest extends TestCase
             );
 
         self::assertSame(200, $response->getStatusCode());
+    }
+
+    /**
+     * PHP lets one request of a session run at a time, and the scan can take a while.
+     */
+    public function testTheScanDoesNotBlockTheOtherPagesOfTheUser(): void
+    {
+        $calls = [];
+        $session = self::createStub(SessionInterface::class);
+        $session->method('save')
+            ->willReturnCallback(static function () use (&$calls): void {
+                $calls[] = 'session closed';
+            });
+        $finder = self::createStub(MissingAltFinder::class);
+        $finder->method('find')
+            ->willReturnCallback(static function () use (&$calls): array {
+                $calls[] = 'scan';
+
+                return [];
+            });
+        $request = new Request();
+        $request->setSession($session);
+
+        $this->controller()
+            ->missing($request, $this->loader(), $finder);
+
+        self::assertSame(['session closed', 'scan'], $calls);
+    }
+
+    /**
+     * The page asks for it when the user has logged in again.
+     */
+    public function testTokenIsForWhoMayUseThePage(): void
+    {
+        self::assertSame([
+            'token' => self::TOKEN,
+        ], self::decode($this->controller()->token($this->loader())));
+
+        $this->granted = [];
+        $this->expectException(AccessDeniedException::class);
+        $this->controller()
+            ->token($this->loader());
+    }
+
+    /**
+     * The browser translates these; see SAVE_ERRORS in assets/batch.ts.
+     *
+     * @param array<string, mixed> $payload
+     */
+    #[TestWith(['invalid-length', ['alt' => '']])]
+    #[TestWith(['invalid-length', ['alt' => '%501%']])]
+    #[TestWith(['invalid-request', ['contentId' => 'five']])]
+    #[TestWith(['not-found', ['contentId' => 404]])]
+    public function testErrorsHaveACode(string $code, array $payload): void
+    {
+        $payload['alt'] = ($payload['alt'] ?? null) === '%501%' ? str_repeat('a', 501) : $payload['alt'] ?? 'Bagr';
+        $source = Fixtures::source([Fixtures::content(5)]);
+
+        $data = self::decode($this->controller()->save($this->saveRequest(self::payload($payload)), $source, $this->writer(expectedCalls: 0), $this->loader()));
+
+        self::assertSame($code, $data['code'] ?? null);
+    }
+
+    public function testRefusedSavesHaveACode(): void
+    {
+        $source = Fixtures::source([Fixtures::content(5)]);
+        $codes = [];
+        foreach ([new AltAlreadyFilledException(), new ImageNotFoundException(), self::createStub(DeadlockException::class)] as $exception) {
+            $codes[] = self::decode($this->controller()->save($this->saveRequest(self::payload()), $source, $this->writer($exception), $this->loader()))['code'] ?? null;
+        }
+        $codes[] = self::decode($this->controller()->save($this->saveRequest(self::payload(), ['HTTP_X_CSRF_TOKEN' => 'old']), $source, $this->writer(expectedCalls: 0), $this->loader()))['code'] ?? null;
+        $codes[] = self::decode($this->controller()->save($this->saveRequest(self::payload()), $source, $this->writer(expectedCalls: 0), $this->loader(['enabled' => false])))['code'] ?? null;
+
+        self::assertSame(['conflict', 'not-found', 'busy', 'invalid-token', 'not-allowed'], $codes);
     }
 }

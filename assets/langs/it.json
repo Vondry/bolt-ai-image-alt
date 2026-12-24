@@ -40,6 +40,15 @@
     "batchField": "Campo",
     "batchImage": "Immagine",
     "batchProposal": "Testo ALT",
-    "batchLoadMore": "Carica altri",
-    "batchLoadFailed": "Impossibile caricare l’elenco: {message}"
+    "batchLoadFailed": "Impossibile caricare l’elenco: {message}",
+    "loadFailed": "Impossibile caricare il modello: {message}",
+    "sessionExpired": "La sessione è terminata. Accedi di nuovo in un’altra scheda, poi salva ancora questo testo.",
+    "saveFailed": "Non salvato: {message}",
+    "saveNotAllowed": "Non hai il permesso di modificare questo contenuto.",
+    "saveTooLong": "Il testo ALT è vuoto o troppo lungo.",
+    "saveNotFound": "L’immagine o il suo contenuto non esiste più.",
+    "saveBusy": "Qualcun altro sta salvando questo record. Riprova.",
+    "batchActions": "Azioni",
+    "batchDisabled": "AI ALT è disattivato in {file}.",
+    "batchNoScript": "È necessario JavaScript."
 }

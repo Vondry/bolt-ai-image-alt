@@ -26,6 +26,9 @@ export type TranslationResult =
 
 export const SOURCE_LANGUAGE = 'en';
 
+/** Longest wait for a language pack. Chrome goes on downloading it; the next click tries again. */
+export const LANGUAGE_PACK_TIMEOUT_MS = 60_000;
+
 export class TranslatorService {
     private readonly instances = new Map<string, Promise<TranslatorInstance>>();
     private readonly pendingGesture = new Set<string>();
@@ -70,7 +73,11 @@ export class TranslatorService {
         }
 
         try {
-            const translator = await this.get(targetLanguage);
+            const translator = await within(this.get(targetLanguage), LANGUAGE_PACK_TIMEOUT_MS);
+            if (translator === null) {
+                return { status: 'needs-gesture' };
+            }
+
             return { status: 'translated', text: await translator.translate(text) };
         } catch {
             this.instances.delete(targetLanguage);
@@ -108,6 +115,20 @@ export class TranslatorService {
         }
 
         return instance;
+    }
+}
+
+/** The value, or null when it is not there in time. */
+async function within<T>(promise: Promise<T>, ms: number): Promise<T | null> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const limit = new Promise<null>(resolve => {
+        timer = setTimeout(() => resolve(null), ms);
+    });
+
+    try {
+        return await Promise.race([promise, limit]);
+    } finally {
+        clearTimeout(timer);
     }
 }
 

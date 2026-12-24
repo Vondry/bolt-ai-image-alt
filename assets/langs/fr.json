@@ -40,6 +40,15 @@
     "batchField": "Champ",
     "batchImage": "Image",
     "batchProposal": "Texte ALT",
-    "batchLoadMore": "Charger plus",
-    "batchLoadFailed": "Impossible de charger la liste : {message}"
+    "batchLoadFailed": "Impossible de charger la liste : {message}",
+    "loadFailed": "Le modèle n’a pas pu être chargé : {message}",
+    "sessionExpired": "Vous avez été déconnecté. Reconnectez-vous dans un autre onglet, puis enregistrez de nouveau ce texte.",
+    "saveFailed": "Non enregistré : {message}",
+    "saveNotAllowed": "Vous n’êtes pas autorisé à modifier ce contenu.",
+    "saveTooLong": "Le texte ALT est vide ou trop long.",
+    "saveNotFound": "L’image ou son contenu n’existe plus.",
+    "saveBusy": "Quelqu’un d’autre enregistre cette fiche. Veuillez réessayer.",
+    "batchActions": "Actions",
+    "batchDisabled": "AI ALT est désactivé dans {file}.",
+    "batchNoScript": "JavaScript est nécessaire."
 }

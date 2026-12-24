@@ -104,6 +104,9 @@ export function ortFlavour(userAgent: string, device: Device): string {
     return oldSafari && device === 'wasm' ? '' : '.asyncify';
 }
 
+/** Version of the files in `public/ort/`, set by `vite.config.ts`. */
+declare const __ORT_VERSION__: string;
+
 const HUB_PATH_TEMPLATE = '{model}/resolve/{revision}/';
 
 /**
@@ -123,13 +126,37 @@ export function configureEnvironment(modelHost: string, ortBase: string, device:
     env.remoteHost = trimTrailing(modelHost, /\//) + '/';
     env.remotePathTemplate = usesHubLayout(modelHost, self.location.href) ? HUB_PATH_TEMPLATE : '{model}/';
 
+    // Transformers.js would keep the runtime in Cache Storage and import it from a `blob:` URL. That
+    // needs `script-src blob:` in a Content Security Policy, and never asks the server again.
+    env.useWasmCache = false;
+
     const wasm = env.backends.onnx.wasm;
     if (wasm) {
-        // Self-hosted ONNX Runtime, no CDN at runtime.
+        // Self-hosted ONNX Runtime, no CDN at runtime. With its own version, not the extension's:
+        // most releases don't change these 27 MB.
         wasm.wasmPaths = {
-            mjs: `${ortBase}/ort-wasm-simd-threaded${flavour}.mjs`,
-            wasm: `${ortBase}/ort-wasm-simd-threaded${flavour}.wasm`,
+            mjs: `${ortBase}/ort-wasm-simd-threaded${flavour}.mjs?v=${__ORT_VERSION__}`,
+            wasm: `${ortBase}/ort-wasm-simd-threaded${flavour}.wasm?v=${__ORT_VERSION__}`,
         };
+    }
+}
+
+/**
+ * Older versions of the extension kept the runtime in Transformers.js' cache, and
+ * the model of whatever commit was the newest one. Neither is read any more.
+ */
+export async function dropOldFiles(modelHost: string, model: string, revision: string): Promise<void> {
+    if (typeof caches === 'undefined') {
+        return;
+    }
+
+    const cache = await caches.open(env.cacheKey);
+    const repository = `${trimTrailing(modelHost, /\//)}/${model}/resolve/`;
+    for (const request of await cache.keys()) {
+        const isOldModel = request.url.startsWith(repository) && !request.url.startsWith(`${repository}${revision}/`);
+        if (isOldModel || request.url.includes('/ort-wasm-simd-threaded')) {
+            await cache.delete(request);
+        }
     }
 }
 
@@ -176,15 +203,19 @@ async function loadOn(request: InitRequest, info: DeviceInfo): Promise<Loaded> {
     };
 
     const dtype = dtypeFor(info) as ModelOptions['dtype'];
+    const revision = request.revision ?? 'main';
 
     const [model, processor] = await Promise.all([
         Florence2ForConditionalGeneration.from_pretrained(request.model, {
             dtype,
             device,
+            revision,
             progress_callback,
         }),
-        AutoProcessor.from_pretrained(request.model, { progress_callback }),
+        AutoProcessor.from_pretrained(request.model, { revision, progress_callback }),
     ]);
+
+    dropOldFiles(request.modelHost, request.model, revision).catch(error => console.warn('[ai-alt] could not clean the cache', error));
 
     return { model, processor: processor as Processor, device };
 }

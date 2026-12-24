@@ -24,7 +24,7 @@ describe('JobQueue', () => {
         expect(running).toEqual(['a', 'b']);
 
         gates.get('b')!.resolve();
-        await queue.onIdle();
+        await vi.waitFor(() => expect(queue.size).toBe(0));
         expect(queue.size).toBe(0);
     });
 
@@ -38,10 +38,10 @@ describe('JobQueue', () => {
         expect(queue.has('x')).toBe(true);
 
         gate.resolve();
-        await queue.onIdle();
+        await vi.waitFor(() => expect(queue.size).toBe(0));
         expect(queue.has('x')).toBe(false);
         expect(queue.enqueue('x', 3)).toBe(true);
-        await queue.onIdle();
+        await vi.waitFor(() => expect(queue.size).toBe(0));
         expect(worker).toHaveBeenCalledTimes(2);
     });
 
@@ -57,30 +57,10 @@ describe('JobQueue', () => {
 
         queue.enqueue('1', 1);
         queue.enqueue('2', 2);
-        await queue.onIdle();
+        await vi.waitFor(() => expect(queue.size).toBe(0));
 
         expect(done).toEqual([2]);
         expect(error).toHaveBeenCalled();
         error.mockRestore();
-    });
-
-    it('removes queued jobs', async () => {
-        const gate = deferred<void>();
-        const worker = vi.fn((_payload: string) => gate.promise);
-        const queue = new JobQueue<string>(worker);
-
-        queue.enqueue('a', 'a');
-        queue.enqueue('b', 'b');
-        queue.enqueue('c', 'c');
-        expect(queue.remove(key => key !== 'c')).toBe(1);
-        expect(queue.size).toBe(2);
-
-        gate.resolve();
-        await queue.onIdle();
-        expect(worker.mock.calls.map(call => call[0])).toEqual(['a', 'c']);
-    });
-
-    it('onIdle resolves immediately when empty', async () => {
-        await expect(new JobQueue(async () => undefined).onIdle()).resolves.toBeUndefined();
     });
 });

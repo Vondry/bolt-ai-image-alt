@@ -40,6 +40,15 @@
     "batchField": "Veld",
     "batchImage": "Afbeelding",
     "batchProposal": "ALT-tekst",
-    "batchLoadMore": "Meer laden",
-    "batchLoadFailed": "Kan de lijst niet laden: {message}"
+    "batchLoadFailed": "Kan de lijst niet laden: {message}",
+    "loadFailed": "Het model kon niet worden geladen: {message}",
+    "sessionExpired": "U bent uitgelogd. Log opnieuw in op een ander tabblad en sla deze tekst dan nogmaals op.",
+    "saveFailed": "Niet opgeslagen: {message}",
+    "saveNotAllowed": "U mag deze inhoud niet bewerken.",
+    "saveTooLong": "De ALT-tekst is leeg of te lang.",
+    "saveNotFound": "De afbeelding of de inhoud bestaat niet meer.",
+    "saveBusy": "Iemand anders slaat dit record op. Probeer het opnieuw.",
+    "batchActions": "Acties",
+    "batchDisabled": "AI ALT is uitgeschakeld in {file}.",
+    "batchNoScript": "JavaScript is vereist."
 }

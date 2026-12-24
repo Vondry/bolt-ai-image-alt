@@ -17,10 +17,10 @@
 
 {% block main %}
     {% if not enabled %}
-        <div class="alert alert-warning">AI ALT is disabled in <code>config/extensions/tomvondracek-aialt.yaml</code>.</div>
+        <div class="alert alert-warning">{{ disabledText|replace({'{file}': 'config/extensions/tomvondracek-aialt.yaml'}) }}</div>
     {% else %}
         <div id="ai-alt-batch" class="ai-alt-batch">
-            <noscript>JavaScript is required.</noscript>
+            <noscript>{{ noScriptText }}</noscript>
         </div>
 
         <script type="application/json" id="ai-alt-config">{{ configJson|raw }}</script>

@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
     CaptionError,
     Captioner,
@@ -275,5 +275,112 @@ describe('describeCaptionError', () => {
         expect(describeCaptionError(new CaptionError('x', 'not-found'), t)).toEqual({ text: 'Image file not found', warn: true });
         expect(describeCaptionError(new CaptionError('OOM', 'model-failed'), t)).toEqual({ text: 'Error: OOM', warn: false });
         expect(describeCaptionError('plain', t)).toEqual({ text: 'Error: plain', warn: false });
+    });
+});
+
+describe('Captioner limits', () => {
+    const OPTIONS = { model: 'm', modelHost: 'https://hf', task: '<CAPTION>', ortBase: '/ort' };
+
+    function withWorkers(options: Partial<ConstructorParameters<typeof Captioner>[0]> = {}) {
+        const workers: FakeWorker[] = [];
+        const captioner = new Captioner({ ...OPTIONS, ...options }, () => {
+            const worker = new FakeWorker();
+            workers.push(worker);
+            return worker;
+        });
+
+        return { captioner, workers };
+    }
+
+    beforeEach(() => {
+        vi.useFakeTimers();
+    });
+    afterEach(() => {
+        vi.useRealTimers();
+    });
+
+    it('loads the pinned revision of the model', () => {
+        const { captioner, workers } = withWorkers({ revision: 'abc123' });
+        void captioner.init();
+
+        expect(workers[0]!.sent[0]).toMatchObject({ type: 'init', model: 'm', revision: 'abc123' });
+    });
+
+    it('moves off a GPU that hangs instead of failing', async () => {
+        const { captioner, workers } = withWorkers();
+        const first = captioner.caption('/a.jpg').catch((error: unknown) => error);
+        workers[0]!.emit({ type: 'ready', device: 'webgpu' });
+        await vi.advanceTimersByTimeAsync(DEFAULT_CAPTION_TIMEOUT_MS);
+        expect(await first).toBeInstanceOf(CaptionError);
+
+        void captioner.init();
+        expect(workers[1]!.sent[0]).toMatchObject({ forceWasm: true });
+    });
+
+    it('gives up on a model that stops loading', async () => {
+        const { captioner, workers } = withWorkers();
+        const failed = captioner.caption('/a.jpg').catch((error: unknown) => error);
+
+        workers[0]!.emit({ type: 'progress', loaded: 5, total: 10 });
+        await vi.advanceTimersByTimeAsync(60 * 60_000);
+
+        expect(await failed).toMatchObject({ code: 'load-failed' });
+        expect(workers[0]!.terminated).toBe(true);
+    });
+
+    it('waits as long as the download goes on', async () => {
+        const { captioner, workers } = withWorkers();
+        const ready = captioner.init();
+
+        for (let minute = 1; minute <= 60; minute++) {
+            await vi.advanceTimersByTimeAsync(60_000);
+            workers[0]!.emit({ type: 'progress', loaded: minute, total: 60 });
+        }
+        // Creating the sessions after the last file sends no progress.
+        await vi.advanceTimersByTimeAsync(4 * 60_000);
+        workers[0]!.emit({ type: 'ready', device: 'wasm' });
+
+        await expect(ready).resolves.toBe('wasm');
+        expect(workers).toHaveLength(1);
+    });
+
+    it('tells a failed load from a failed caption', async () => {
+        const { captioner, workers } = withWorkers();
+        const failed = captioner.caption('/a.jpg').catch((error: unknown) => error);
+        workers[0]!.emit({ type: 'error', id: null, message: 'network down', code: 'model-failed' });
+        expect(await failed).toMatchObject({ code: 'load-failed', message: 'network down' });
+
+        const crashed = captioner.caption('/a.jpg').catch((error: unknown) => error);
+        workers[1]!.fail('script not found');
+        expect(await crashed).toMatchObject({ code: 'load-failed' });
+    });
+
+    it('frees the memory when nobody has asked for a caption for a while', async () => {
+        const { captioner, workers } = withWorkers();
+        const first = captioner.caption('/a.jpg');
+        workers[0]!.emit({ type: 'ready', device: 'webgpu' });
+        await vi.advanceTimersByTimeAsync(0);
+        workers[0]!.emit({ type: 'result', id: 1, text: 'a dog', ms: 1 });
+        await first;
+
+        await vi.advanceTimersByTimeAsync(4 * 60_000);
+        expect(workers[0]!.terminated).toBe(false);
+        await vi.advanceTimersByTimeAsync(2 * 60_000);
+        expect(workers[0]!.terminated).toBe(true);
+        expect(captioner.isReady).toBe(false);
+
+        // The next caption starts it again, on the same device.
+        void captioner.caption('/b.jpg').catch(() => undefined);
+        expect(workers[1]!.sent[0]).toMatchObject({ type: 'init', forceWasm: false });
+    });
+
+    it('never stops a caption that is being made', async () => {
+        const { captioner, workers } = withWorkers({ timeoutMs: 60 * 60_000 });
+        const slow = captioner.caption('/a.jpg');
+        workers[0]!.emit({ type: 'ready', device: 'wasm' });
+        await vi.advanceTimersByTimeAsync(30 * 60_000);
+        workers[0]!.emit({ type: 'result', id: 1, text: 'done', ms: 1 });
+
+        await expect(slow).resolves.toMatchObject({ text: 'done' });
     });
 });

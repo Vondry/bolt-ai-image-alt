@@ -68,7 +68,11 @@ class AltWriter
             $this->entityManager->flush();
             $this->entityManager->commit();
         } catch (Throwable $e) {
-            $this->entityManager->rollback();
+            // A commit that fails has ended the transaction already, and another exception from
+            // here would hide this one.
+            if ($this->entityManager->getConnection()->isTransactionActive()) {
+                $this->entityManager->rollback();
+            }
 
             throw $e;
         }

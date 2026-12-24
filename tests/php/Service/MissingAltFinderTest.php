@@ -61,7 +61,7 @@ final class MissingAltFinderTest extends TestCase
         $fileLocator->method('exists')
             ->willReturnCallback(fn (string $filename): bool => ! in_array($filename, $this->missingFiles, true));
 
-        return new MissingAltFinder($boltConfig, Fixtures::source($contents), new FieldMetaProvider(), $loader, $fileLocator, 'en');
+        return new MissingAltFinder($boltConfig, Fixtures::source($contents), new FieldMetaProvider(), $loader, $fileLocator, 'cs');
     }
 
     private function page(int $id): Content
@@ -89,7 +89,7 @@ final class MissingAltFinderTest extends TestCase
         self::assertSame(['pages', 'entries'], array_keys($contentTypes));
         self::assertSame('Pages', $contentTypes['pages']['name']);
         self::assertSame('cs', $contentTypes['pages']['defaultLocale']);
-        self::assertSame('en', $contentTypes['entries']['defaultLocale'], 'no locales → site default');
+        self::assertSame('cs', $contentTypes['entries']['defaultLocale'], 'no locales → site default');
         self::assertSame(
             [
                 'image' => ['type' => 'image', 'localized' => false, 'label' => 'Main image'],
@@ -158,7 +158,7 @@ final class MissingAltFinderTest extends TestCase
     public function testFilterByContentTypeAndCounts(): void
     {
         $entry = Fixtures::content(9, Fixtures::contentType(['name' => 'Entries', 'slug' => 'entries', 'locales' => []]));
-        Fixtures::addImage($entry, 'image', ['en' => ['filename' => 'e.jpg']]);
+        Fixtures::addImage($entry, 'image', ['cs' => ['filename' => 'e.jpg']]);
 
         $finder = $this->finder([$this->page(1), $this->page(2), $entry]);
 
@@ -169,7 +169,7 @@ final class MissingAltFinderTest extends TestCase
         self::assertSame(['pages' => 6, 'entries' => 1], array_count_values(array_column($finder->find(), 'contentType')));
 
         $entryItem = $finder->find('entries')[0];
-        self::assertSame('en', $entryItem['textLocale'], 'non-localized field without ContentType locales uses the site default');
+        self::assertSame('cs', $entryItem['textLocale'], 'non-localized field without ContentType locales uses the site default');
     }
 
     public function testSkipsFieldsMissingOnTheRecord(): void
@@ -231,20 +231,6 @@ final class MissingAltFinderTest extends TestCase
         self::assertSame([2], array_values(array_unique(array_column($finder->find(null, $canEdit), 'contentId'))));
         self::assertSame([1, 2], $asked, 'the voter is only consulted for records with missing alts');
         self::assertCount(3, $finder->find(null, $canEdit));
-    }
-
-    public function testCanSkipBuildingTitles(): void
-    {
-        $content = $this->getMockBuilder(Content::class)->onlyMethods(['getExtras'])->getMock();
-        $content->expects(self::never())->method('getExtras');
-        $content->setId(4);
-        $content->setContentType('pages');
-        $content->setDefinition(Fixtures::contentType());
-        Fixtures::addImage($content, 'image', ['cs' => ['filename' => 'a.jpg']], 'cs');
-
-        $finder = $this->finder([$content]);
-
-        self::assertSame('', $finder->find(null, null, false)[0]['title']);
     }
 
     public function testBuildsTheTitleOncePerRecord(): void

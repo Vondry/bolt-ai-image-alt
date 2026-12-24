@@ -13,9 +13,25 @@ use Bolt\Entity\Content;
 interface ContentSource
 {
     /**
+     * The stored values of these top-level fields, one per translation, ordered by
+     * record. Reads the values only: loading a record makes Bolt run queries for
+     * every set and collection in it.
+     *
+     * @param list<string> $fields
+     *
+     * @return iterable<array{contentId: int, field: string, locale: string, value: array<array-key, mixed>}>
+     */
+    public function values(string $contentType, array $fields): iterable;
+
+    /**
+     * The records with these ids, ordered by id. Each is only for reading, and
+     * only until the next one is asked for.
+     *
+     * @param list<int> $ids
+     *
      * @return iterable<Content>
      */
-    public function byContentType(string $contentType): iterable;
+    public function byIds(array $ids): iterable;
 
     public function find(int $id): ?Content;
 }

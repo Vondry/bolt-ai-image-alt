@@ -33,6 +33,7 @@ export function createServices(config: AiAltConfig, onProgress?: (loaded: number
     const captioner = new Captioner(
         {
             model: config.model,
+            revision: config.modelRevision,
             // A path-style host (`/ai-alt-models`) is relative to Bolt's root, which may be a subdirectory.
             modelHost: config.modelHost.startsWith('/') ? origin + (config.basePath ?? '') + config.modelHost : config.modelHost,
             task: config.task,

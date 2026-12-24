@@ -6,6 +6,55 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-24
+
+### Upgrading
+
+- Run `bin/console extensions:configure` and clear the cache, as after every update.
+- Every browser downloads the model once more, because it now comes from a fixed commit. The copy
+  from the old address is removed from the browser's cache.
+
+### Changed
+
+- The model comes from a commit that was tested with this release, instead of whatever is the newest
+  one on Hugging Face. `model_revision` sets another one.
+- `prewarm_model` loads the model when the editor turns to an image field, no longer on every edit
+  page, and not at all with the browser's data saver on. The model is freed after 5 minutes without a
+  caption.
+- `max_length` is at most 500, the longest text that the batch page saves.
+- Requires Twig 3.32.1 or newer, which fixes four security vulnerabilities. If your site has an older
+  Twig, update with `-W`.
+
+### Fixed
+
+- Batch page: after the session had ended, texts were shown as saved but were lost. Now the page says
+  so and keeps them. After a new login in another tab they can be saved without a reload.
+- Batch page: when the model can't be loaded, the run stops and can be started again, instead of
+  marking all images as failed. "Start" also tries failed images again.
+- Batch page: the browser asks before the tab is closed while texts wait for review.
+- Batch page: all controls have a name for screen readers, and error messages are translated.
+- Edit page: a replaced image no longer keeps the text generated for the old one. A text that the
+  editor has changed still stays.
+- Edit page: a text that waits for a click to be translated replaces the old one, if that was asked.
+- Edit page: with `ajaxy_saving`, the notice about unfinished texts appears, and Bolt warns about
+  unsaved changes.
+- The Content Security Policy in the README is enough now, also when it is sent with static files.
+- Browsers notice a new version of the ONNX Runtime.
+- After a timeout on WebGPU the model runs on WebAssembly. A download that stalls, of the model or of a
+  language pack, no longer blocks the queue.
+- A conflict with another save is reported as such, also when the database notices it at commit time.
+
+### Performance
+
+- The list of missing texts is made with one query per ContentType, instead of loading every record
+  with its sets and collections.
+- The list no longer blocks the user's other backend pages while it loads.
+- An image that is used in several languages or records is described once.
+
+### Development
+
+- Listing and saving are tested on SQLite with Bolt's own entities.
+
 ## [1.0.8] - 2026-12-20
 
 ### Development
@@ -129,7 +178,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   generation after upload, a batch page for missing alts, an "AI – please
   review" marker and a UI in 11 languages.
 
-[Unreleased]: https://github.com/Vondry/bolt-ai-image-alt/compare/v1.0.8...HEAD
+[Unreleased]: https://github.com/Vondry/bolt-ai-image-alt/compare/v1.1.0...HEAD
+[1.1.0]: https://github.com/Vondry/bolt-ai-image-alt/compare/v1.0.8...v1.1.0
 [1.0.8]: https://github.com/Vondry/bolt-ai-image-alt/compare/v1.0.7...v1.0.8
 [1.0.7]: https://github.com/Vondry/bolt-ai-image-alt/compare/v1.0.6...v1.0.7
 [1.0.6]: https://github.com/Vondry/bolt-ai-image-alt/compare/v1.0.5...v1.0.6

@@ -3,9 +3,9 @@
  * content, one image at a time, in this browser tab.
  */
 import { createServices, readConfig } from './bootstrap';
-import { describeCaptionError } from './captioner';
+import { CaptionError, describeCaptionError } from './captioner';
 import type { AltOutcome, AltProvider } from './generate';
-import type { Translate } from './i18n';
+import type { MessageKey, Translate } from './i18n';
 import { baseLanguage } from './locale';
 import { thumbnailUrl } from './postprocess';
 import type { AiAltConfig, BatchConfig } from './types';
@@ -54,6 +54,21 @@ export interface BatchDeps {
 /** Matches the server's maximum: one request (one scan of all content) for typical sites. */
 const PAGE_SIZE = 2000;
 
+/** What the `code` of a refused save means; the server's own `message` is English. */
+const SAVE_ERRORS: Record<string, MessageKey> = {
+    'invalid-token': 'sessionExpired',
+    'not-allowed': 'saveNotAllowed',
+    'invalid-length': 'saveTooLong',
+    'not-found': 'saveNotFound',
+    busy: 'saveBusy',
+};
+
+interface SaveAnswer {
+    status?: string;
+    code?: string;
+    message?: string;
+}
+
 export class BatchRunner {
     /** Rows shown for the selected ContentType. */
     rows: Row[] = [];
@@ -87,6 +102,7 @@ export class BatchRunner {
         const toolbar = el(doc, 'div', 'ai-alt-batch__toolbar');
         this.select = doc.createElement('select');
         this.select.className = 'form-select form-select-sm ai-alt-batch__select';
+        this.select.setAttribute('aria-label', t('batchContent'));
         this.select.append(new Option(t('batchAll'), ''));
         for (const contentType of batch.contentTypes) {
             this.select.append(new Option(contentType.name, contentType.slug));
@@ -119,17 +135,29 @@ export class BatchRunner {
 
         const table = el(doc, 'table', 'table table-sm ai-alt-batch__table');
         const head = table.createTHead().insertRow();
-        for (const label of [t('batchImage'), t('batchContent'), t('batchField'), t('batchProposal'), '']) {
+        for (const label of [t('batchImage'), t('batchContent'), t('batchField'), t('batchProposal')]) {
             const th = doc.createElement('th');
             th.textContent = label;
             head.append(th);
         }
+        const actions = doc.createElement('th');
+        const actionsLabel = el(doc, 'span', 'visually-hidden');
+        actionsLabel.textContent = t('batchActions');
+        actions.append(actionsLabel);
+        head.append(actions);
         this.tbody = table.createTBody();
 
         container.replaceChildren(toolbar, note, table);
 
         // Capture phase: runs before a row's Save handler, so Save waits for the translation.
         doc.addEventListener('click', () => this.onUserGesture(), true);
+
+        // Proposals exist only in this page until they are saved.
+        doc.defaultView?.addEventListener('beforeunload', event => {
+            if (container.isConnected && this.allRows.some(row => row.status === 'proposed' || row.status === 'saving')) {
+                event.preventDefault();
+            }
+        });
     }
 
     /**
@@ -249,24 +277,37 @@ export class BatchRunner {
         this.paused = false;
         this.startButton.textContent = this.deps.t('batchPause');
         this.select.disabled = true;
+        delete this.progress.dataset.state;
 
-        for (const row of this.rows) {
-            if (row.status !== 'pending') {
-                continue;
-            }
+        let failure: CaptionError | null = null;
+        // Decided now: an image that fails is tried again with the next Start, not in this run.
+        for (const row of this.rows.filter(needsText)) {
             if (this.paused) {
                 await new Promise<void>(resolve => (this.resumeWaiter = resolve));
             }
-            await this.generate(row);
+            // Skipped or filled in by hand while the others were generated.
+            if (!needsText(row)) {
+                continue;
+            }
+
+            failure = await this.generate(row);
+            if (failure) {
+                break;
+            }
         }
 
         this.running = false;
         this.select.disabled = false;
         this.startButton.textContent = this.deps.t('batchStart');
         this.updateProgress();
+        if (failure) {
+            this.progress.textContent = describeCaptionError(failure, this.deps.t).text;
+            this.progress.dataset.state = 'error';
+        }
     }
 
-    async generate(row: Row): Promise<void> {
+    /** @returns the error when no other image will work either, because the model can't be loaded */
+    async generate(row: Row): Promise<CaptionError | null> {
         this.setStatus(row, 'generating');
         const language = baseLanguage(row.item.textLocale);
 
@@ -274,19 +315,31 @@ export class BatchRunner {
         try {
             outcome = await this.deps.provider.generate(thumbnailUrl(row.item.filename, this.config.thumbnail, this.config.thumbsBase), {
                 language,
+                onTranslate: () => row.status === 'generating' && this.setStatus(row, 'generating', this.deps.t('translating')),
             });
         } catch (error) {
+            const isFatal = error instanceof CaptionError && error.code === 'load-failed';
             if (row.status === 'generating') {
-                this.setStatus(row, 'error', describeCaptionError(error, this.deps.t).text);
+                if (isFatal) {
+                    this.setStatus(row, 'pending');
+                } else {
+                    this.setStatus(row, 'error', describeCaptionError(error, this.deps.t).text);
+                }
             }
-            return;
+            return isFatal ? error : null;
         }
 
         // Skipped while the model was working: respect that, never save it.
         if (row.status !== 'generating') {
-            return;
+            return null;
         }
 
+        await this.propose(row, outcome, language);
+
+        return null;
+    }
+
+    private async propose(row: Row, outcome: AltOutcome, language: string): Promise<void> {
         if (outcome.ms > 0) {
             this.timings.push(outcome.ms);
         }
@@ -403,40 +456,68 @@ export class BatchRunner {
 
         this.setStatus(row, 'saving');
         try {
-            const response = await this.deps.fetch(this.batch.saveUrl, {
-                method: 'POST',
-                credentials: 'same-origin',
-                headers: {
-                    'Content-Type': 'application/json',
-                    Accept: 'application/json',
-                    'X-CSRF-Token': this.batch.csrfToken,
-                    'X-Requested-With': 'XMLHttpRequest',
-                },
-                body: JSON.stringify({
-                    contentId: row.item.contentId,
-                    field: row.item.field,
-                    index: row.item.index,
-                    locale: row.item.locale,
-                    filename: row.item.filename,
-                    alt,
-                }),
-            });
+            let answer = await this.send(row, alt);
+            if (answer.code === 'invalid-token' && (await this.renewToken())) {
+                answer = await this.send(row, alt);
+            }
 
-            if (response.status === 409) {
+            if (answer.status === 'saved') {
+                this.setStatus(row, 'saved', this.deps.t('batchSaved'));
+            } else if (answer.code === 'conflict') {
                 this.setStatus(row, 'conflict', this.deps.t('batchConflict'));
-                return;
+            } else {
+                const key = SAVE_ERRORS[answer.code ?? ''];
+                this.setStatus(row, 'error', key ? this.deps.t(key) : this.deps.t('saveFailed', { message: answer.message ?? '' }));
             }
-
-            if (!response.ok) {
-                const body = (await response.json().catch(() => ({}))) as { message?: string };
-                this.setStatus(row, 'error', body.message ?? `HTTP ${response.status}`);
-                return;
-            }
-
-            this.setStatus(row, 'saved', this.deps.t('batchSaved'));
         } catch (error) {
-            this.setStatus(row, 'error', String((error as Error)?.message ?? error));
+            this.setStatus(row, 'error', this.deps.t('saveFailed', { message: String((error as Error)?.message ?? error) }));
         }
+    }
+
+    private async send(row: Row, alt: string): Promise<SaveAnswer> {
+        const response = await this.deps.fetch(this.batch.saveUrl, {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: {
+                'Content-Type': 'application/json',
+                Accept: 'application/json',
+                'X-CSRF-Token': this.batch.csrfToken,
+                'X-Requested-With': 'XMLHttpRequest',
+            },
+            body: JSON.stringify({
+                contentId: row.item.contentId,
+                field: row.item.field,
+                index: row.item.index,
+                locale: row.item.locale,
+                filename: row.item.filename,
+                alt,
+            }),
+        });
+
+        // Only the documented answer means that the text is stored. Without a session, Bolt sends
+        // the login page, with status 200.
+        const body = (await response.json().catch(() => null)) as SaveAnswer | null;
+        if (body === null && (response.redirected || response.ok)) {
+            return { code: 'invalid-token' };
+        }
+
+        return { message: `HTTP ${response.status}`, code: response.status === 409 ? 'conflict' : undefined, ...body };
+    }
+
+    /** After a new login the page still has the token of the old session. */
+    private async renewToken(): Promise<boolean> {
+        const response = await this.deps.fetch(this.batch.tokenUrl, {
+            headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+            credentials: 'same-origin',
+        });
+        const body = (await response.json().catch(() => null)) as { token?: unknown } | null;
+        if (typeof body?.token !== 'string') {
+            return false;
+        }
+
+        this.batch.csrfToken = body.token;
+
+        return true;
     }
 
     skip(row: Row): void {
@@ -490,7 +571,12 @@ export class BatchRunner {
         input.type = 'text';
         input.className = 'form-control form-control-sm';
         input.lang = item.textLocale;
+        input.maxLength = this.batch.maxAltLength;
+        // The headers name the column, but a screen reader in the form does not read them.
+        const subject = `${item.title}, ${item.fieldLabel}${position}, ${item.textLocale}`;
+        input.setAttribute('aria-label', `${this.deps.t('batchProposal')}: ${subject}`);
         const statusCell = el(doc, 'small', 'ai-alt-chip');
+        statusCell.setAttribute('role', 'status');
         statusCell.hidden = true;
         proposalCell.append(input, statusCell);
 
@@ -500,10 +586,12 @@ export class BatchRunner {
         acceptButton.type = 'button';
         acceptButton.className = 'btn btn-sm btn-primary';
         acceptButton.textContent = this.deps.t('batchAccept');
+        acceptButton.setAttribute('aria-label', `${this.deps.t('batchAccept')}: ${subject}`);
         const skipButton = doc.createElement('button');
         skipButton.type = 'button';
         skipButton.className = 'btn btn-sm btn-tertiary';
         skipButton.textContent = this.deps.t('batchSkip');
+        skipButton.setAttribute('aria-label', `${this.deps.t('batchSkip')}: ${subject}`);
         actions.append(acceptButton, doc.createTextNode(' '), skipButton);
 
         const row: Row = {
@@ -521,6 +609,7 @@ export class BatchRunner {
         };
         acceptButton.addEventListener('click', () => void this.save(row));
         skipButton.addEventListener('click', () => this.skip(row));
+        input.addEventListener('input', () => this.updateButtons(row));
         this.setStatus(row, 'pending');
 
         return row;
@@ -534,17 +623,22 @@ export class BatchRunner {
         row.statusCell.dataset.state =
             { saved: 'ok', proposed: 'ok', conflict: 'warn', skipped: 'idle', error: 'error' }[status as string] ?? 'busy';
 
+        this.updateButtons(row);
+        this.updateProgress();
+    }
+
+    private updateButtons(row: Row): void {
+        const { status } = row;
         const done = status === 'saved' || status === 'skipped' || status === 'conflict';
         row.input.disabled = done || status === 'saving';
-        row.acceptButton.disabled = done || status === 'pending' || status === 'generating' || status === 'saving';
+        // An empty text can't be saved; waiting for it to be typed is no error.
+        row.acceptButton.disabled = (status !== 'proposed' && status !== 'error') || row.input.value.trim() === '';
         row.skipButton.disabled = done || status === 'saving';
-
-        this.updateProgress();
     }
 
     private updateProgress(): void {
         const total = this.rows.length;
-        const done = this.rows.filter(row => ['saved', 'skipped', 'conflict', 'error'].includes(row.status)).length;
+        const done = this.rows.filter(row => ['saved', 'skipped', 'conflict'].includes(row.status)).length;
         const eta = this.etaMs();
         let etaText = '';
         if (eta !== null && this.running) {
@@ -555,6 +649,11 @@ export class BatchRunner {
         }
         this.progress.textContent = total > 0 ? this.deps.t('batchProgress', { done, total, eta: etaText }).replace(/ · $/, '') : '';
     }
+}
+
+/** Not generated yet, or failed without a text: the next Start takes care of it. */
+function needsText(row: Row): boolean {
+    return row.status === 'pending' || (row.status === 'error' && row.input.value.trim() === '');
 }
 
 function el<K extends keyof HTMLElementTagNameMap>(doc: Document, tag: K, className: string): HTMLElementTagNameMap[K] {

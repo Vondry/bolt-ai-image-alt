@@ -8,6 +8,8 @@ const transformers = vi.hoisted(() => {
         allowLocalModels: true,
         remoteHost: 'https://huggingface.co/',
         remotePathTemplate: '{model}/resolve/{revision}/',
+        useWasmCache: true,
+        cacheKey: 'transformers-cache',
         backends: { onnx: { wasm: {} as { wasmPaths?: unknown } } },
     };
     const processor = Object.assign(
@@ -38,6 +40,11 @@ vi.mock('@huggingface/transformers', () => ({
 
 // Copy of bolt/core assets/static/images/404-image.png (identical in 6.1 and 6.2).
 const PLACEHOLDER_PATH = resolve(process.cwd(), 'tests/js/fixtures/bolt-404-image.png');
+
+/** The version of the files that `scripts/copy-ort.mjs` copies. */
+const ORT_VERSION = (
+    JSON.parse(readFileSync(resolve(process.cwd(), 'node_modules/onnxruntime-web/package.json'), 'utf8')) as { version: string }
+).version;
 
 function setGpu(requestAdapter: () => Promise<unknown>): void {
     Object.defineProperty(navigator, 'gpu', { value: { requestAdapter }, configurable: true });
@@ -142,8 +149,8 @@ describe('worker helpers', () => {
         expect(transformers.env.remoteHost).toBe('https://huggingface.co/');
         expect(transformers.env.remotePathTemplate).toBe('{model}/resolve/{revision}/');
         expect(transformers.env.backends.onnx.wasm.wasmPaths).toEqual({
-            mjs: 'https://site.test/extensions/ai-alt/ort/ort-wasm-simd-threaded.asyncify.mjs',
-            wasm: 'https://site.test/extensions/ai-alt/ort/ort-wasm-simd-threaded.asyncify.wasm',
+            mjs: `https://site.test/extensions/ai-alt/ort/ort-wasm-simd-threaded.asyncify.mjs?v=${ORT_VERSION}`,
+            wasm: `https://site.test/extensions/ai-alt/ort/ort-wasm-simd-threaded.asyncify.wasm?v=${ORT_VERSION}`,
         });
 
         worker.configureEnvironment('https://site.test/models/', '/ort', 'wasm');
@@ -153,6 +160,37 @@ describe('worker helpers', () => {
         // Switching back restores the Hub layout (env is global).
         worker.configureEnvironment('https://hf-mirror.com', '/ort', 'wasm');
         expect(transformers.env.remotePathTemplate).toBe('{model}/resolve/{revision}/');
+    });
+
+    it('loads the runtime from its normal URL', () => {
+        // From its own cache, Transformers.js would import it from a `blob:` URL, which needs a weaker
+        // Content Security Policy, and never ask the server for a newer file.
+        worker.configureEnvironment('https://huggingface.co', '/ort', 'wasm');
+        expect(transformers.env.useWasmCache).toBe(false);
+    });
+
+    it('drops the files of older versions from the browser cache', async () => {
+        const urls = [
+            'https://site.test/extensions/ai-alt/ort/ort-wasm-simd-threaded.asyncify.wasm',
+            'https://huggingface.co/onnx/model/resolve/main/config.json',
+            'https://huggingface.co/onnx/model/resolve/abc/config.json',
+            'https://huggingface.co/another/model/resolve/main/config.json',
+        ];
+        const cache = {
+            keys: vi.fn(async () => urls.map(url => ({ url }))),
+            delete: vi.fn(async () => true),
+        };
+        const open = vi.fn(async () => cache);
+        vi.stubGlobal('caches', { open });
+
+        await worker.dropOldFiles('https://huggingface.co', 'onnx/model', 'abc');
+
+        expect(open).toHaveBeenCalledWith('transformers-cache');
+        expect(cache.delete.mock.calls).toEqual([[{ url: urls[0] }], [{ url: urls[1] }]]);
+
+        // Without Cache Storage (an insecure context) there is nothing to drop.
+        vi.unstubAllGlobals();
+        await expect(worker.dropOldFiles('https://huggingface.co', 'onnx/model', 'abc')).resolves.toBeUndefined();
     });
 
     it('tells the Hub layout from plain self-hosted files', () => {
@@ -187,6 +225,7 @@ describe('worker messages', () => {
             type: 'init',
             model: 'onnx-community/Florence-2-base-ft',
             modelHost: 'https://huggingface.co',
+            revision: 'abc123',
             ortBase: '/ort',
         });
         await waitFor(() => posted.some(m => m.type === 'ready'));
@@ -195,7 +234,11 @@ describe('worker messages', () => {
         expect(posted.find(m => m.type === 'ready')).toEqual({ type: 'ready', device: 'wasm' });
         expect(transformers.fromPretrained).toHaveBeenCalledWith(
             'onnx-community/Florence-2-base-ft',
-            expect.objectContaining({ dtype: 'q8', device: 'wasm' }),
+            expect.objectContaining({ dtype: 'q8', device: 'wasm', revision: 'abc123' }),
+        );
+        expect(transformers.processorFromPretrained).toHaveBeenCalledWith(
+            'onnx-community/Florence-2-base-ft',
+            expect.objectContaining({ revision: 'abc123' }),
         );
 
         send({ type: 'init', model: 'x', modelHost: 'https://huggingface.co', ortBase: '/ort' });

@@ -25,7 +25,9 @@ export function describeCaptionError(error: unknown, t: Translate): { text: stri
         return { text: t('notFound'), warn: true };
     }
 
-    return { text: t('error', { message: (error as Error)?.message ?? String(error) }), warn: false };
+    const message = (error as Error)?.message ?? String(error);
+
+    return { text: t(code === 'load-failed' ? 'loadFailed' : 'error', { message }), warn: false };
 }
 
 /** Florence-2 caption tasks, from the shortest to the longest description. */
@@ -38,6 +40,8 @@ export interface CaptionResult {
 
 export interface CaptionerOptions {
     model: string;
+    /** Commit of the model's repository, so every browser runs the same files. */
+    revision?: string;
     modelHost: string;
     /** Default task, when caption() gets none. */
     task: string;
@@ -52,6 +56,15 @@ export interface CaptionerOptions {
 }
 
 export const DEFAULT_CAPTION_TIMEOUT_MS = 180_000;
+
+/** Longest wait for the next bit of the model while it downloads. */
+export const LOAD_STALL_MS = 120_000;
+
+/** After the last file the sessions are created, which takes a while on a slow device and reports nothing. */
+export const SESSION_TIMEOUT_MS = 360_000;
+
+/** The model needs a few hundred MB of memory, so it is not kept for a page that nobody uses. */
+export const IDLE_MS = 300_000;
 
 interface PendingCaption {
     resolve: (result: CaptionResult) => void;
@@ -78,6 +91,8 @@ export class Captioner {
     private nextId = 1;
     private readonly pending = new Map<number, PendingCaption>();
     private worker: WorkerLike | null = null;
+    private loadTimer: ReturnType<typeof setTimeout> | undefined;
+    private idleTimer: ReturnType<typeof setTimeout> | undefined;
     /** Set once WebGPU failed; every later worker runs on WASM. */
     private forceWasm = false;
     device: Device | null = null;
@@ -113,26 +128,51 @@ export class Captioner {
         worker.addEventListener('message', event => worker === this.worker && this.onMessage(event.data));
         worker.addEventListener(
             'error',
-            event => worker === this.worker && this.reset(new CaptionError(event.message || 'Worker failed', 'model-failed')),
+            event =>
+                worker === this.worker &&
+                this.reset(new CaptionError(event.message || 'Worker failed', this.isReady ? 'model-failed' : 'load-failed')),
         );
         worker.postMessage({
             type: 'init',
             model: this.options.model,
+            revision: this.options.revision,
             modelHost: this.options.modelHost,
             ortBase: this.options.ortBase,
             forceWasm: this.forceWasm,
         });
+        this.limitLoading(false);
+    }
+
+    /** Gives up on a load that has stalled. Every sign of progress starts the wait again. */
+    private limitLoading(allLoaded: boolean): void {
+        clearTimeout(this.loadTimer);
+        this.loadTimer = setTimeout(
+            () => {
+                // Everything is there, so it is the GPU that hangs.
+                this.forceWasm ||= allLoaded;
+                this.reset(new CaptionError('Loading timed out', 'load-failed'));
+            },
+            allLoaded ? SESSION_TIMEOUT_MS : LOAD_STALL_MS,
+        );
+    }
+
+    /** Frees the memory of the model some time after the last caption. The next one loads it again, from the browser's cache. */
+    private stopWhenIdle(): void {
+        clearTimeout(this.idleTimer);
+        this.idleTimer = setTimeout(() => this.pending.size === 0 && this.dispose(), IDLE_MS);
     }
 
     async caption(url: string, task: string = this.options.task): Promise<CaptionResult> {
         await this.init();
 
+        clearTimeout(this.idleTimer);
         const id = this.nextId++;
         return new Promise<CaptionResult>((resolve, reject) => {
-            const timer = setTimeout(
-                () => this.reset(new CaptionError('Captioning timed out', 'model-failed')),
-                this.options.timeoutMs ?? DEFAULT_CAPTION_TIMEOUT_MS,
-            );
+            const timer = setTimeout(() => {
+                // A GPU can hang without an error, and would do so again.
+                this.forceWasm ||= this.device === 'webgpu';
+                this.reset(new CaptionError('Captioning timed out', 'model-failed'));
+            }, this.options.timeoutMs ?? DEFAULT_CAPTION_TIMEOUT_MS);
             this.pending.set(id, { resolve, reject, timer });
             this.worker?.postMessage({ type: 'caption', id, url, task });
         });
@@ -145,10 +185,15 @@ export class Captioner {
     private onMessage(message: WorkerResponse): void {
         switch (message.type) {
             case 'progress':
+                if (!this.isReady) {
+                    this.limitLoading(message.total > 0 && message.loaded >= message.total);
+                }
                 this.options.onProgress?.(message.loaded, message.total);
                 break;
             case 'ready':
+                clearTimeout(this.loadTimer);
                 this.device = message.device;
+                this.stopWhenIdle();
                 this.resolveReady?.(message.device);
                 break;
             case 'result':
@@ -163,7 +208,7 @@ export class Captioner {
                 }
 
                 if (message.id === null) {
-                    this.reset(error);
+                    this.reset(new CaptionError(message.message, 'load-failed'));
                     break;
                 }
 
@@ -199,6 +244,9 @@ export class Captioner {
         if (pending) {
             clearTimeout(pending.timer);
             this.pending.delete(id);
+            if (this.pending.size === 0) {
+                this.stopWhenIdle();
+            }
         }
 
         return pending;
@@ -213,6 +261,7 @@ export class Captioner {
             this.rejectReady?.(error);
         }
 
+        clearTimeout(this.loadTimer);
         this.worker?.terminate();
         this.worker = null;
         this.readyPromise = null;
@@ -223,6 +272,7 @@ export class Captioner {
         for (const id of [...this.pending.keys()]) {
             this.settle(id)?.reject(error);
         }
+        clearTimeout(this.idleTimer);
     }
 }
 

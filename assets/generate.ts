@@ -1,6 +1,6 @@
-import { Captioner, type CaptionResult } from './captioner';
+import type { CaptionResult } from './captioner';
 import { cleanCaption, finalize } from './postprocess';
-import { TranslatorService, type TranslationResult } from './translate';
+import type { TranslationResult } from './translate';
 import type { FallbackMode } from './types';
 
 export interface AltContext {
@@ -8,6 +8,10 @@ export interface AltContext {
     language: string;
     /** Florence-2 task (level of detail); the captioner's default when omitted. */
     task?: string;
+    /** Run the model also when it has described this image already: the editor asked for another text. */
+    fresh?: boolean;
+    /** The caption is ready, its translation starts. */
+    onTranslate?: () => void;
 }
 
 export type AltOutcome =
@@ -45,6 +49,12 @@ export interface TranslationSource {
 }
 
 export class BrowserFlorenceProvider implements AltProvider {
+    /**
+     * English captions by image and task, while the page is open: a gallery in three
+     * languages has every image three times, and only the translation differs.
+     */
+    private readonly captions = new Map<string, string>();
+
     constructor(
         private readonly captioner: CaptionSource,
         private readonly translator: TranslationSource,
@@ -52,10 +62,20 @@ export class BrowserFlorenceProvider implements AltProvider {
     ) {}
 
     async generate(imageUrl: string, context: AltContext): Promise<AltOutcome> {
-        const { text, ms } = await this.captioner.caption(imageUrl, context.task);
-        const english = cleanCaption(text, this.lengthFor(context.task));
+        const key = `${context.task ?? ''}|${imageUrl}`;
+        let english = context.fresh === true ? undefined : this.captions.get(key);
+        let duration = 0;
 
-        return this.localize(english, context.language, context.task, ms);
+        if (english === undefined) {
+            const { text, ms } = await this.captioner.caption(imageUrl, context.task);
+            english = cleanCaption(text, this.lengthFor(context.task));
+            duration = ms;
+            this.captions.set(key, english);
+        }
+
+        context.onTranslate?.();
+
+        return this.localize(english, context.language, context.task, duration);
     }
 
     /** Translate an already generated English caption (e.g. after a click unlocked the translator). */
@@ -79,8 +99,4 @@ export class BrowserFlorenceProvider implements AltProvider {
     private lengthFor(task: string | undefined): number {
         return (task !== undefined ? this.options.maxLengths?.[task] : undefined) ?? this.options.maxLength;
     }
-}
-
-export function createProvider(captioner: Captioner, translator: TranslatorService, options: ProviderOptions): BrowserFlorenceProvider {
-    return new BrowserFlorenceProvider(captioner, translator, options);
 }

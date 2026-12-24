@@ -40,6 +40,15 @@
     "batchField": "Câmp",
     "batchImage": "Imagine",
     "batchProposal": "Text ALT",
-    "batchLoadMore": "Încarcă mai multe",
-    "batchLoadFailed": "Lista nu a putut fi încărcată: {message}"
+    "batchLoadFailed": "Lista nu a putut fi încărcată: {message}",
+    "loadFailed": "Modelul nu a putut fi încărcat: {message}",
+    "sessionExpired": "Ați fost deconectat. Conectați-vă din nou într-o altă filă, apoi salvați din nou acest text.",
+    "saveFailed": "Nesalvat: {message}",
+    "saveNotAllowed": "Nu aveți permisiunea de a edita acest conținut.",
+    "saveTooLong": "Textul ALT este gol sau prea lung.",
+    "saveNotFound": "Imaginea sau conținutul ei nu mai există.",
+    "saveBusy": "Altcineva salvează această înregistrare. Încercați din nou.",
+    "batchActions": "Acțiuni",
+    "batchDisabled": "AI ALT este dezactivat în {file}.",
+    "batchNoScript": "Este necesar JavaScript."
 }

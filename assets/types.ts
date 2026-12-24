@@ -13,7 +13,11 @@ export interface BatchContentType {
 export interface BatchConfig {
     missingUrl: string;
     saveUrl: string;
+    /** Answers with a fresh CSRF token, after the user has logged in again. */
+    tokenUrl: string;
     csrfToken: string;
+    /** Longest text the server accepts. */
+    maxAltLength: number;
     contentTypes: BatchContentType[];
 }
 
@@ -23,6 +27,8 @@ export interface AiAltConfig {
     autoOnUpload: boolean;
     prewarmModel: boolean;
     model: string;
+    /** Commit of the model's repository; `main` when omitted. */
+    modelRevision?: string;
     task: string;
     modelHost: string;
     thumbnail: string;
@@ -51,6 +57,7 @@ export type WorkerRequest =
     | {
           type: 'init';
           model: string;
+          revision?: string;
           modelHost: string;
           ortBase: string;
           /** Skip WebGPU: set when a previous worker failed on it. */
@@ -67,7 +74,8 @@ export type WorkerResponse =
 
 /**
  * - `too-small`, `not-found`, `fetch-failed`: a problem with this one image; the worker stays usable.
- * - `model-failed`: loading or inference failed; the worker must be replaced.
+ * - `model-failed`: inference failed; the worker must be replaced.
+ * - `load-failed`: the model could not be loaded, so no other image will work either.
  * - `webgpu-failed`: the model could not be loaded on WebGPU; retry in a fresh worker on WASM.
  */
-export type CaptionErrorCode = 'too-small' | 'not-found' | 'fetch-failed' | 'model-failed' | 'webgpu-failed';
+export type CaptionErrorCode = 'too-small' | 'not-found' | 'fetch-failed' | 'model-failed' | 'load-failed' | 'webgpu-failed';
