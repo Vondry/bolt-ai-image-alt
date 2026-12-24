@@ -1,3 +1,5 @@
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { createTranslator, supportedLanguages } from '../../assets/i18n';
 import en from '../../assets/langs/en.json';
@@ -46,5 +48,22 @@ describe('langs/*.json', () => {
         for (const [key, text] of Object.entries(en)) {
             expect(placeholders(catalogue[key] ?? ''), key).toEqual(placeholders(text));
         }
+    });
+});
+
+describe('strings', () => {
+    it('are all used somewhere', () => {
+        const root = process.cwd();
+        const sources = [
+            ...readdirSync(join(root, 'assets'))
+                .filter(name => name.endsWith('.ts'))
+                .map(name => join(root, 'assets', name)),
+            join(root, 'src/Controller/BatchController.php'),
+            join(root, 'src/Menu/AiAltMenu.php'),
+        ]
+            .map(file => readFileSync(file, 'utf8'))
+            .join('\n');
+
+        expect(Object.keys(en).filter(key => !sources.includes(`'${key}'`))).toEqual([]);
     });
 });

@@ -8,6 +8,9 @@ use Bolt\Entity\Content;
 use Bolt\Entity\FieldTranslation;
 use Bolt\Event\ContentEvent;
 use DateTime;
+use Doctrine\DBAL\Connection;
+use Doctrine\DBAL\Exception\LockWaitTimeoutException;
+use Doctrine\DBAL\Exception\NoActiveTransaction;
 use Doctrine\DBAL\LockMode;
 use Doctrine\ORM\EntityManagerInterface;
 use PHPUnit\Framework\TestCase;
@@ -37,6 +40,11 @@ final class AltWriterTest extends TestCase
                 $this->calls[] = 'flush';
             });
         $entityManager->expects($expectFlush ? self::once() : self::never())->method('persist');
+        $connection = self::createStub(Connection::class);
+        $connection->method('isTransactionActive')
+            ->willReturn(true);
+        $entityManager->method('getConnection')
+            ->willReturn($connection);
         $entityManager->method('beginTransaction')
             ->willReturnCallback(function (): void {
                 $this->calls[] = 'begin';
@@ -220,5 +228,28 @@ final class AltWriterTest extends TestCase
         self::assertIsArray($item);
 
         return $item['alt'] ?? null;
+    }
+
+    /**
+     * A failed commit has ended the transaction. A rollback would then fail as well, and hide that
+     * the save can be tried again.
+     */
+    public function testAFailedCommitIsNotHiddenByTheRollback(): void
+    {
+        $locked = self::createStub(LockWaitTimeoutException::class);
+        $connection = self::createStub(Connection::class);
+        $connection->method('isTransactionActive')
+            ->willReturn(false);
+        $entityManager = self::createStub(EntityManagerInterface::class);
+        $entityManager->method('getConnection')
+            ->willReturn($connection);
+        $entityManager->method('commit')
+            ->willThrowException($locked);
+        $entityManager->method('rollback')
+            ->willThrowException(NoActiveTransaction::new());
+
+        $this->expectExceptionObject($locked);
+
+        (new AltWriter($entityManager, self::createStub(EventDispatcherInterface::class), new FieldMetaProvider()))->write($this->page(), 'image', null, 'cs', 'Bagr');
     }
 }

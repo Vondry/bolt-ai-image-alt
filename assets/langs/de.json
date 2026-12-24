@@ -40,6 +40,15 @@
     "batchField": "Feld",
     "batchImage": "Bild",
     "batchProposal": "ALT-Text",
-    "batchLoadMore": "Mehr laden",
-    "batchLoadFailed": "Liste konnte nicht geladen werden: {message}"
+    "batchLoadFailed": "Liste konnte nicht geladen werden: {message}",
+    "loadFailed": "Das Modell konnte nicht geladen werden: {message}",
+    "sessionExpired": "Sie wurden abgemeldet. Melden Sie sich in einem anderen Tab wieder an und speichern Sie den Text dann erneut.",
+    "saveFailed": "Nicht gespeichert: {message}",
+    "saveNotAllowed": "Sie dürfen diesen Inhalt nicht bearbeiten.",
+    "saveTooLong": "Der ALT-Text ist leer oder zu lang.",
+    "saveNotFound": "Das Bild oder sein Inhalt existiert nicht mehr.",
+    "saveBusy": "Jemand anderes speichert diesen Datensatz gerade. Bitte versuchen Sie es erneut.",
+    "batchActions": "Aktionen",
+    "batchDisabled": "AI ALT ist in {file} deaktiviert.",
+    "batchNoScript": "JavaScript ist erforderlich."
 }

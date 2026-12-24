@@ -110,4 +110,22 @@ describe('TranslatorService', () => {
         expect(await service.translate('x', 'cs')).toEqual({ status: 'translated', text: '[cs] x' });
         expect(api.create).toHaveBeenCalledTimes(2);
     });
+
+    it('does not wait forever for a language pack, and uses it once it is there', async () => {
+        vi.useFakeTimers();
+        const { api } = fakeApi('downloadable');
+        let finish!: (instance: { translate: (text: string) => Promise<string> }) => void;
+        api.create.mockImplementationOnce((() => new Promise(resolve => (finish = resolve))) as never);
+        setUserActivation(true);
+        const service = new TranslatorService(api);
+
+        const waiting = service.translate('a dog', 'cs');
+        await vi.advanceTimersByTimeAsync(10 * 60_000);
+        await expect(waiting).resolves.toEqual({ status: 'needs-gesture' });
+
+        finish({ translate: async text => `[cs] ${text}` });
+        await expect(service.translate('a dog', 'cs')).resolves.toEqual({ status: 'translated', text: '[cs] a dog' });
+        expect(api.create).toHaveBeenCalledTimes(1);
+        vi.useRealTimers();
+    });
 });

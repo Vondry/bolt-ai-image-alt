@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import type { Plugin } from 'vite';
 import { defineConfig } from 'vitest/config';
@@ -22,10 +23,16 @@ function skipOrtWasmAsset(): Plugin {
     };
 }
 
+/** Part of the URLs of the files that `scripts/copy-ort.mjs` copies, so browsers notice a new runtime. */
+const ortVersion = (
+    JSON.parse(readFileSync(resolve(import.meta.dirname, 'node_modules/onnxruntime-web/package.json'), 'utf8')) as { version: string }
+).version;
+
 // Builds straight into `public/`, which is committed so production needs no Node.
 export default defineConfig({
     plugins: [skipOrtWasmAsset()],
     publicDir: false,
+    define: { __ORT_VERSION__: JSON.stringify(ortVersion) },
     build: {
         outDir: 'public',
         emptyOutDir: true,

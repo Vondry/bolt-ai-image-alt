@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Tomvondracek\AiAlt\Service;
 
 use Bolt\Entity\Content;
+use Bolt\Entity\FieldTranslation;
+use Doctrine\ORM\AbstractQuery;
 use Doctrine\ORM\EntityManagerInterface;
 
 final readonly class DoctrineContentSource implements ContentSource
@@ -19,35 +21,56 @@ final readonly class DoctrineContentSource implements ContentSource
     ) {
     }
 
-    /**
-     * Loads records in chunks, with their fields and field translations
-     * fetch-joined: a plain `findBy()` loads those per record (N+1 queries).
-     *
-     * Each record is detached once the caller is done with it, so a scan of
-     * a large site does not keep every record in the identity map.
-     */
-    public function byContentType(string $contentType): iterable
+    public function values(string $contentType, array $fields): iterable
     {
-        $lastId = 0;
+        if ($fields === []) {
+            return;
+        }
 
-        do {
-            /** @var list<int|string> $ids */
-            $ids = $this->entityManager->createQueryBuilder()
-                ->select('c.id')
-                ->from(Content::class, 'c')
-                ->where('c.contentType = :contentType')
-                ->andWhere('c.id > :lastId')
-                ->setParameter('contentType', $contentType)
-                ->setParameter('lastId', $lastId)
-                ->orderBy('c.id', 'ASC')
-                ->setMaxResults(self::CHUNK_SIZE)
-                ->getQuery()
-                ->getSingleColumnResult();
+        // From the translations: Doctrine can't iterate over a query that starts from Field.
+        $rows = $this->entityManager->createQueryBuilder()
+            ->select('c.id AS contentId', 'f.name AS field', 't.locale AS locale', 't.value AS value')
+            ->from(FieldTranslation::class, 't')
+            ->join('t.translatable', 'f')
+            ->join('f.content', 'c')
+            ->where('c.contentType = :contentType')
+            ->andWhere('f.parent IS NULL')
+            ->andWhere('f.name IN (:fields)')
+            ->setParameter('contentType', $contentType)
+            ->setParameter('fields', $fields)
+            ->orderBy('c.id', 'ASC')
+            ->addOrderBy('t.id', 'ASC')
+            ->getQuery()
+            ->toIterable([], AbstractQuery::HYDRATE_SCALAR);
 
-            if ($ids === []) {
-                return;
+        foreach ($rows as $row) {
+            if (! is_array($row) || ! is_numeric($row['contentId'] ?? null) || ! is_string($row['field'] ?? null) || ! is_string($row['locale'] ?? null)) {
+                continue;
             }
 
+            $value = $row['value'] ?? null;
+            $value = is_string($value) ? json_decode($value, true) : $value;
+
+            yield [
+                'contentId' => (int) $row['contentId'],
+                'field' => $row['field'],
+                'locale' => $row['locale'],
+                'value' => is_array($value) ? $value : [],
+            ];
+        }
+    }
+
+    /**
+     * Loads records in chunks, with their fields and field translations
+     * fetch-joined: a plain `findBy()` loads those per record. Bolt still runs a
+     * query for every set and collection.
+     *
+     * Each record is detached once the caller is done with it, so a large site
+     * does not keep every record in the identity map.
+     */
+    public function byIds(array $ids): iterable
+    {
+        foreach (array_chunk($ids, self::CHUNK_SIZE) as $chunk) {
             /** @var list<Content> $contents */
             $contents = $this->entityManager->createQueryBuilder()
                 ->select('c', 'f', 't')
@@ -55,7 +78,7 @@ final readonly class DoctrineContentSource implements ContentSource
                 ->leftJoin('c.fields', 'f')
                 ->leftJoin('f.translations', 't')
                 ->where('c.id IN (:ids)')
-                ->setParameter('ids', $ids)
+                ->setParameter('ids', $chunk)
                 ->orderBy('c.id', 'ASC')
                 ->getQuery()
                 ->getResult();
@@ -64,9 +87,7 @@ final readonly class DoctrineContentSource implements ContentSource
                 yield $content;
                 $this->detach($content);
             }
-
-            $lastId = (int) end($ids);
-        } while (count($ids) === self::CHUNK_SIZE);
+        }
     }
 
     /**

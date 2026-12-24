@@ -12,7 +12,9 @@ enabled: true
 # alt field is empty. `false` = only the "Generate" button.
 auto_on_upload: true
 
-# Start loading the model in the background as soon as an edit page opens.
+# Start loading the model as soon as an editor turns to an image field (click, focus
+# or a dragged file), so it is ready when the upload is. Not when the browser's data
+# saver is on. `false` = only when a text is generated.
 prewarm_model: true
 
 # Hugging Face model id and Florence-2 task: the default level of detail, used
@@ -20,6 +22,11 @@ prewarm_model: true
 # level from the button's dropdown.
 model: onnx-community/Florence-2-base-ft
 task: '<CAPTION>'             # '<CAPTION>' | '<DETAILED_CAPTION>' | '<MORE_DETAILED_CAPTION>'
+
+# Commit, tag or branch of the model's repository on Hugging Face. Without it, the
+# default model is loaded from the commit this release was tested with, and another
+# model from `main`. Ignored for self-hosted weights.
+#model_revision: main
 
 # Where model weights come from. Use a path such as '/ai-alt-models' for
 # self-hosted weights (files laid out as {model}/config.json, {model}/onnx/*.onnx).
@@ -31,7 +38,8 @@ model_host: https://huggingface.co
 thumbnail: '768×768×max'
 
 # Maximum length of the generated alt text per level of detail, cut at a
-# sentence or word boundary. A single number limits the default `task` only.
+# sentence or word boundary. A single number limits the default `task` only. At
+# most 500, the longest text the batch page saves.
 max_length:
   '<CAPTION>': 125
   '<DETAILED_CAPTION>': 250

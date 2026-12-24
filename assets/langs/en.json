@@ -40,6 +40,15 @@
     "batchField": "Field",
     "batchImage": "Image",
     "batchProposal": "ALT text",
-    "batchLoadMore": "Load more",
-    "batchLoadFailed": "Could not load the list: {message}"
+    "batchLoadFailed": "Could not load the list: {message}",
+    "loadFailed": "The model could not be loaded: {message}",
+    "sessionExpired": "You have been logged out. Log in again in another tab, then save this text again.",
+    "saveFailed": "Not saved: {message}",
+    "saveNotAllowed": "You are not allowed to edit this content.",
+    "saveTooLong": "The ALT text is empty or too long.",
+    "saveNotFound": "The image or its content no longer exists.",
+    "saveBusy": "Someone else is saving this record. Please try again.",
+    "batchActions": "Actions",
+    "batchDisabled": "AI ALT is disabled in {file}.",
+    "batchNoScript": "JavaScript is required."
 }

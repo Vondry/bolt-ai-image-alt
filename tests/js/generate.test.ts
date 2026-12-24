@@ -1,8 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import { Captioner } from '../../assets/captioner';
-import { BrowserFlorenceProvider, createProvider } from '../../assets/generate';
+import { BrowserFlorenceProvider } from '../../assets/generate';
 import type { TranslationResult } from '../../assets/translate';
-import { TranslatorService } from '../../assets/translate';
 
 function provider(translation: TranslationResult, fallback: 'empty' | 'english' = 'empty') {
     const captioner = { caption: vi.fn(async () => ({ text: '<s>An image of a yellow excavator.</s>', ms: 1200 })) };
@@ -85,16 +83,51 @@ describe('BrowserFlorenceProvider', () => {
         await expect(p.localize('A dog', 'cs')).resolves.toEqual({ status: 'ok', alt: 'Pes', english: 'A dog', ms: 0 });
         expect(captioner.caption).not.toHaveBeenCalled();
     });
+});
 
-    it('createProvider wires the real services', () => {
-        const instance = createProvider(
-            new Captioner({ model: '', modelHost: '', task: '', ortBase: '' }, vi.fn()),
-            new TranslatorService(undefined),
-            {
-                maxLength: 10,
-                fallback: 'empty',
-            },
-        );
-        expect(instance).toBeInstanceOf(BrowserFlorenceProvider);
+describe('BrowserFlorenceProvider and repeated images', () => {
+    function counting() {
+        const caption = vi.fn(async (url: string) => ({ text: `caption of ${url}`, ms: 500 }));
+        const translate = vi.fn(async (text: string, language: string) => ({
+            status: 'translated' as const,
+            text: `[${language}] ${text}`,
+        }));
+
+        return {
+            caption,
+            translate,
+            provider: new BrowserFlorenceProvider({ caption }, { translate }, { maxLength: 125, fallback: 'empty' }),
+        };
+    }
+
+    it('describes an image once for all languages', async () => {
+        const { caption, translate, provider } = counting();
+
+        const czech = await provider.generate('/thumbs/dog.jpg', { language: 'cs' });
+        const german = await provider.generate('/thumbs/dog.jpg', { language: 'de' });
+
+        expect(caption).toHaveBeenCalledTimes(1);
+        expect(translate).toHaveBeenCalledTimes(2);
+        expect([czech, german].map(outcome => 'alt' in outcome && outcome.alt.slice(0, 4))).toEqual(['[cs]', '[de]']);
+        // No time was spent on it, so it must not count for the estimate.
+        expect(german.ms).toBe(0);
+    });
+
+    it('describes it again for another level, or when the editor asks for a new text', async () => {
+        const { caption, provider } = counting();
+
+        await provider.generate('/thumbs/dog.jpg', { language: 'cs' });
+        await provider.generate('/thumbs/dog.jpg', { language: 'cs', task: '<DETAILED_CAPTION>' });
+        await provider.generate('/thumbs/dog.jpg', { language: 'cs', fresh: true });
+
+        expect(caption).toHaveBeenCalledTimes(3);
+    });
+
+    it('does not remember a failure', async () => {
+        const { caption, provider } = counting();
+        caption.mockRejectedValueOnce(new Error('network down'));
+
+        await expect(provider.generate('/thumbs/dog.jpg', { language: 'cs' })).rejects.toThrow('network down');
+        await expect(provider.generate('/thumbs/dog.jpg', { language: 'cs' })).resolves.toMatchObject({ status: 'ok' });
     });
 });

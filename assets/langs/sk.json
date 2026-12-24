@@ -40,6 +40,15 @@
     "batchField": "Pole",
     "batchImage": "Obrázok",
     "batchProposal": "ALT text",
-    "batchLoadMore": "Načítať ďalšie",
-    "batchLoadFailed": "Zoznam sa nepodarilo načítať: {message}"
+    "batchLoadFailed": "Zoznam sa nepodarilo načítať: {message}",
+    "loadFailed": "Model sa nepodarilo načítať: {message}",
+    "sessionExpired": "Boli ste odhlásení. Prihláste sa znova v inej karte a potom text uložte ešte raz.",
+    "saveFailed": "Neuložené: {message}",
+    "saveNotAllowed": "Tento obsah nesmiete upravovať.",
+    "saveTooLong": "ALT text je prázdny alebo príliš dlhý.",
+    "saveNotFound": "Obrázok alebo jeho obsah už neexistuje.",
+    "saveBusy": "Záznam práve ukladá niekto iný. Skúste to prosím znova.",
+    "batchActions": "Akcie",
+    "batchDisabled": "AI ALT je vypnuté v {file}.",
+    "batchNoScript": "Je potrebný JavaScript."
 }

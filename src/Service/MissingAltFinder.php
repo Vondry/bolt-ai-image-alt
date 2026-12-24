@@ -108,11 +108,10 @@ class MissingAltFinder
     /**
      * @param string|null $contentType limit to one ContentType slug
      * @param (callable(Content): bool)|null $canEdit only records this returns true for
-     * @param bool $withTitles building titles is expensive (`Content::getExtras()`); skip it when only counting
      *
      * @return list<MissingAlt>
      */
-    public function find(?string $contentType = null, ?callable $canEdit = null, bool $withTitles = true): array
+    public function find(?string $contentType = null, ?callable $canEdit = null): array
     {
         $items = [];
 
@@ -121,12 +120,19 @@ class MissingAltFinder
                 continue;
             }
 
-            foreach ($this->contentSource->byContentType($slug) as $content) {
-                $found = $this->findInContent($content, $info, $withTitles);
+            // Only records with work are loaded, for their title and the permission check.
+            $missing = $this->missingImages($info);
+            foreach ($this->contentSource->byIds(array_keys($missing)) as $content) {
+                if ($canEdit !== null && ! $canEdit($content)) {
+                    continue;
+                }
 
-                // Check permissions only for records with work, the voter is not free.
-                if ($found !== [] && ($canEdit === null || $canEdit($content))) {
-                    array_push($items, ...$found);
+                $id = (int) $content->getId();
+                $title = self::title($content);
+                foreach (array_keys($info['fields']) as $name) {
+                    foreach ($missing[$id][$name] ?? [] as $image) {
+                        $items[] = self::item($id, $title, $info, $name, $image);
+                    }
                 }
             }
         }
@@ -137,61 +143,59 @@ class MissingAltFinder
     /**
      * @param ContentTypeInfo $info
      *
-     * @return list<MissingAlt>
+     * @return array<int, array<string, list<array{index: int|null, filename: string, locale: string}>>> by record and field
      */
-    public function findInContent(Content $content, array $info, bool $withTitles = true): array
+    private function missingImages(array $info): array
     {
-        $items = [];
-        $contentId = (int) $content->getId();
-        $title = null;
+        $missing = [];
 
-        foreach ($info['fields'] as $name => $meta) {
-            if (! $content->hasField($name)) {
+        foreach ($this->contentSource->values($info['slug'], array_keys($info['fields'])) as $row) {
+            $meta = $info['fields'][$row['field']] ?? null;
+            if ($meta === null || ! self::isShown($row['locale'], $meta['localized'], $this->siteDefaultLocale, $info['locales'])) {
                 continue;
             }
 
-            $field = $content->getField($name);
-
-            foreach (self::relevantTranslations($field, $meta['localized'], $info['locales']) as $translation) {
-                $locale = (string) $translation->getLocale();
-
-                foreach (AltValue::missing($meta['type'], $translation->getValue()) as $image) {
-                    // Bolt's /thumbs route answers a missing file with a "404" placeholder
-                    // (HTTP 200), which the model would happily describe.
-                    if (! $this->fileLocator->exists($image['filename'])) {
-                        continue;
-                    }
-
-                    $title ??= $withTitles ? self::title($content) : '';
-
-                    $items[] = [
-                        'key' => implode(':', [$contentId, $name, $image['index'] ?? '-', $locale]),
-                        'contentId' => $contentId,
-                        'contentType' => $info['slug'],
-                        'title' => $title,
-                        'field' => $name,
-                        'fieldLabel' => $meta['label'],
-                        'index' => $image['index'],
-                        'locale' => $locale,
-                        'textLocale' => LocaleResolver::textLocale($meta['localized'], $locale, $info['defaultLocale']),
-                        'filename' => $image['filename'],
+            foreach (AltValue::missing($meta['type'], $row['value']) as $image) {
+                // Bolt's /thumbs route answers a missing file with a "404" placeholder
+                // (HTTP 200), which the model would happily describe.
+                if ($this->fileLocator->exists($image['filename'])) {
+                    $missing[$row['contentId']][$row['field']][] = [
+                        ...$image,
+                        'locale' => $row['locale'],
                     ];
                 }
             }
         }
 
-        return $items;
+        return $missing;
     }
 
     /**
-     * The translation rows Bolt actually reads for this field: all of them for
-     * a localized field, only the default-locale one otherwise
-     * (`Field::getValue()` uses `translate($defaultLocale, false)`). Rows in
-     * other locales, e.g. left over from when the field was localized, are
-     * never shown, so writing an alt there would be pointless.
+     * @param ContentTypeInfo $info
+     * @param array{index: int|null, filename: string, locale: string} $image
      *
-     * For localized fields, rows of locales the ContentType no longer lists
-     * are left out too: Bolt offers no way to edit or show them.
+     * @return MissingAlt
+     */
+    private static function item(int $contentId, string $title, array $info, string $name, array $image): array
+    {
+        $meta = $info['fields'][$name];
+
+        return [
+            'key' => implode(':', [$contentId, $name, $image['index'] ?? '-', $image['locale']]),
+            'contentId' => $contentId,
+            'contentType' => $info['slug'],
+            'title' => $title,
+            'field' => $name,
+            'fieldLabel' => $meta['label'],
+            'index' => $image['index'],
+            'locale' => $image['locale'],
+            'textLocale' => LocaleResolver::textLocale($meta['localized'], $image['locale'], $info['defaultLocale']),
+            'filename' => $image['filename'],
+        ];
+    }
+
+    /**
+     * The translation rows Bolt actually reads for this field.
      *
      * @param list<string> $locales the ContentType's `locales`; empty = no restriction
      *
@@ -199,19 +203,27 @@ class MissingAltFinder
      */
     public static function relevantTranslations(Field $field, bool $localized, array $locales = []): array
     {
-        $translations = array_values($field->getTranslations()->toArray());
-
-        if ($localized) {
-            return $locales === [] ? $translations : array_values(array_filter(
-                $translations,
-                static fn (FieldTranslation $translation): bool => in_array($translation->getLocale(), $locales, true)
-            ));
-        }
-
         return array_values(array_filter(
-            $translations,
-            static fn (FieldTranslation $translation): bool => $translation->getLocale() === $field->getDefaultLocale()
+            $field->getTranslations()->toArray(),
+            static fn (FieldTranslation $translation): bool => self::isShown($translation->getLocale(), $localized, $field->getDefaultLocale(), $locales)
         ));
+    }
+
+    /**
+     * Whether Bolt reads a value stored in this locale: any for a localized field,
+     * only the default one otherwise (`Field::getValue()` uses
+     * `translate($defaultLocale, false)`). Rows in other locales, e.g. left over from
+     * when the field was localized, are never shown, so writing an alt there would be
+     * pointless.
+     *
+     * For localized fields, locales the ContentType no longer lists are left out too:
+     * Bolt offers no way to edit or show them.
+     *
+     * @param list<string> $locales the ContentType's `locales`; empty = no restriction
+     */
+    private static function isShown(string $locale, bool $localized, string $defaultLocale, array $locales): bool
+    {
+        return $localized ? $locales === [] || in_array($locale, $locales, true) : $locale === $defaultLocale;
     }
 
     /**

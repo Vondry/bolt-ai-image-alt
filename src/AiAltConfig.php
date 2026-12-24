@@ -23,6 +23,16 @@ final readonly class AiAltConfig
         '<MORE_DETAILED_CAPTION>' => 400,
     ];
 
+    /**
+     * Longest alt text the batch page stores, and so the highest `max_length`.
+     */
+    public const MAX_LENGTH = 500;
+
+    /**
+     * The commit of the default `model` that this release was tested with.
+     */
+    private const DEFAULT_MODEL_REVISION = 'e88a44eaf3791a35eae0c5a47b3dbcd36e67eb6f';
+
     private const MIN_MAX_LENGTH = 16;
     private const DEFAULTS = [
         'enabled' => true,
@@ -52,6 +62,7 @@ final readonly class AiAltConfig
         public bool $autoOnUpload,
         public bool $prewarmModel,
         public string $model,
+        public string $modelRevision,
         public string $task,
         public string $modelHost,
         public string $thumbnail,
@@ -85,13 +96,16 @@ final readonly class AiAltConfig
 
         $maxLengths = self::maxLengths($config['max_length'] ?? null, $task);
 
+        $model = self::string($config, 'model', self::DEFAULTS['model']);
+
         $batchPermission = $permissions['batch_page'] ?? null;
 
         return new self(
             enabled: self::bool($config, 'enabled'),
             autoOnUpload: self::bool($config, 'auto_on_upload'),
             prewarmModel: self::bool($config, 'prewarm_model'),
-            model: self::string($config, 'model', self::DEFAULTS['model']),
+            model: $model,
+            modelRevision: self::string($config, 'model_revision', $model === self::DEFAULTS['model'] ? self::DEFAULT_MODEL_REVISION : 'main'),
             task: $task,
             modelHost: mb_rtrim(self::string($config, 'model_host', self::DEFAULTS['model_host']), '/'),
             thumbnail: self::string($config, 'thumbnail', self::DEFAULTS['thumbnail']),
@@ -127,6 +141,7 @@ final readonly class AiAltConfig
             'autoOnUpload' => $this->autoOnUpload,
             'prewarmModel' => $this->prewarmModel,
             'model' => $this->model,
+            'modelRevision' => $this->modelRevision,
             'task' => $this->task,
             'modelHost' => $this->modelHost,
             'thumbnail' => $this->thumbnail,
@@ -159,7 +174,7 @@ final readonly class AiAltConfig
         foreach (self::TASKS as $name) {
             $length = $value[$name] ?? null;
             if (is_numeric($length)) {
-                $lengths[$name] = max(self::MIN_MAX_LENGTH, (int) $length);
+                $lengths[$name] = min(self::MAX_LENGTH, max(self::MIN_MAX_LENGTH, (int) $length));
             }
         }
 

@@ -36,6 +36,7 @@ interface PendingTranslation {
     english: string;
     language: string;
     task: string;
+    mode: Mode;
 }
 
 export interface EditorDeps {
@@ -107,6 +108,21 @@ export class EditorController {
         const onSubmit = (): void => this.onSubmit();
         this.root.ownerDocument.addEventListener('submit', onSubmit, true);
         this.cleanups.push(() => this.root.ownerDocument.removeEventListener('submit', onSubmit, true));
+
+        // With `ajaxy_saving` Bolt sends the form itself: a plain button, and no `submit` event.
+        const onSave = (event: Event): void => {
+            if (event.target instanceof Element && event.target.closest('#editcontent button[name="save"][type="button"]')) {
+                this.onSubmit();
+            }
+        };
+        this.root.ownerDocument.addEventListener('click', onSave, true);
+        this.cleanups.push(() => this.root.ownerDocument.removeEventListener('click', onSave, true));
+
+        const onInteraction = (event: Event): void => this.maybePrewarm(event.target);
+        for (const type of ['pointerdown', 'focusin', 'dragenter']) {
+            this.root.addEventListener(type, onInteraction, true);
+            this.cleanups.push(() => this.root.removeEventListener(type, onInteraction, true));
+        }
     }
 
     stop(): void {
@@ -134,11 +150,13 @@ export class EditorController {
             }
         }
 
-        this.maybePrewarm();
         this.checkChanges();
     }
 
-    /** Detect new images: filename changed, is non-empty and alt is empty → enqueue. */
+    /**
+     * Detect new images: filename changed, is non-empty and alt is empty → enqueue. A text that was
+     * generated for the previous image, and that nobody has changed, goes with that image.
+     */
     checkChanges(): void {
         for (const state of this.states.values()) {
             const filename = state.pair.filename.value.trim();
@@ -147,6 +165,10 @@ export class EditorController {
             }
 
             state.lastFilename = filename;
+            const isGenerated = state.pair.alt.dataset.aiAlt === GENERATED_MARKER;
+            if (isGenerated) {
+                this.write(state.pair.alt, '');
+            }
             this.clearMarker(state);
 
             if (this.config.autoOnUpload && filename !== '' && isEmpty(state.pair.alt)) {
@@ -246,6 +268,8 @@ export class EditorController {
             const outcome = await this.deps.provider.generate(thumbnailUrl(job.filename, this.config.thumbnail, this.config.thumbsBase), {
                 language,
                 task: job.task,
+                fresh: job.mode === 'manual',
+                onTranslate: () => ui.setChip('busy', this.deps.t('translating')),
             });
 
             this.apply(state, job, outcome, language);
@@ -289,7 +313,14 @@ export class EditorController {
                 ui.setChip('warn', this.deps.t('translatorUnavailable'));
                 break;
             case 'needs-gesture':
-                this.pendingTranslations.push({ state, filename: job.filename, english: outcome.english, language, task: job.task });
+                this.pendingTranslations.push({
+                    state,
+                    filename: job.filename,
+                    english: outcome.english,
+                    language,
+                    task: job.task,
+                    mode: job.mode,
+                });
                 ui.setChip('warn', this.deps.t('translatorNeedsClick'));
                 break;
         }
@@ -319,7 +350,7 @@ export class EditorController {
                     }
                     this.apply(
                         item.state,
-                        { filename: item.filename, altAtEnqueue, mode: 'auto', task: item.task },
+                        { filename: item.filename, altAtEnqueue, mode: item.mode, task: item.task },
                         outcome,
                         item.language,
                     );
@@ -364,9 +395,16 @@ export class EditorController {
         }
     }
 
-    /** Load the model in the background once the page has image fields, so the first upload is fast. */
-    private maybePrewarm(): void {
-        if (this.prewarmed || this.states.size === 0 || !this.config.autoOnUpload || !this.config.prewarmModel) {
+    /**
+     * Load the model as soon as the editor turns to an image field, so it is ready when the upload is.
+     * Not when the page opens: most visits don't touch an image, and the model is a few hundred MB.
+     */
+    private maybePrewarm(target: EventTarget | null): void {
+        if (this.prewarmed || !this.config.autoOnUpload || !this.config.prewarmModel || isMetered()) {
+            return;
+        }
+
+        if (!(target instanceof Element) || !target.closest('.editor__image')) {
             return;
         }
 
@@ -387,6 +425,11 @@ export class EditorController {
             this.scan();
         });
     }
+}
+
+/** The user asked the browser to save data. */
+function isMetered(): boolean {
+    return (navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData === true;
 }
 
 const OWN_UI = '.ai-alt-controls, .ai-alt-notice';

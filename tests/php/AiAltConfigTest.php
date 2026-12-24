@@ -110,6 +110,10 @@ final class AiAltConfigTest extends TestCase
         yield 'unknown fallback' => [['fallback_without_translator' => 'german'], 'fallbackWithoutTranslator', 'empty'];
         yield 'non-numeric max length' => [['max_length' => 'long'], 'maxLength', 125];
         yield 'too small max length' => [['max_length' => 3], 'maxLength', 16];
+        yield 'longer than the batch page can save' => [['max_length' => 800], 'maxLength', 500];
+        yield 'the default model at a known commit' => [[], 'modelRevision', 'e88a44eaf3791a35eae0c5a47b3dbcd36e67eb6f'];
+        yield 'another model' => [['model' => 'onnx-community/Florence-2-large-ft'], 'modelRevision', 'main'];
+        yield 'another commit' => [['model_revision' => 'abc123'], 'modelRevision', 'abc123'];
         yield 'max length map without the default task' => [['max_length' => ['<DETAILED_CAPTION>' => 200]], 'maxLength', 125];
         yield 'max length as a list' => [['max_length' => [80]], 'maxLengths', AiAltConfig::DEFAULT_MAX_LENGTHS];
         yield 'empty model' => [['model' => '  '], 'model', 'onnx-community/Florence-2-base-ft'];
@@ -149,6 +153,7 @@ final class AiAltConfigTest extends TestCase
             'autoOnUpload' => true,
             'prewarmModel' => true,
             'model' => 'onnx-community/Florence-2-base-ft',
+            'modelRevision' => 'e88a44eaf3791a35eae0c5a47b3dbcd36e67eb6f',
             'task' => '<CAPTION>',
             'modelHost' => 'https://huggingface.co',
             'thumbnail' => '768×768×max',

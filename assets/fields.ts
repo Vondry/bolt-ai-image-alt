@@ -56,6 +56,8 @@ function cssEscape(value: string): string {
 export function writeAlt(input: HTMLInputElement, text: string): void {
     input.value = text;
     input.dispatchEvent(new Event('input', { bubbles: true }));
+    // Bolt listens to this one to warn about unsaved changes (`ajaxy_saving`).
+    input.dispatchEvent(new Event('change', { bubbles: true }));
 }
 
 export function isEmpty(input: HTMLInputElement): boolean {

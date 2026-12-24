@@ -5,7 +5,6 @@ export class JobQueue<T> {
     private readonly jobs: { key: string; payload: T }[] = [];
     private readonly keys = new Set<string>();
     private running: string | null = null;
-    private idleWaiters: (() => void)[] = [];
 
     constructor(private readonly worker: (payload: T, key: string) => Promise<void>) {}
 
@@ -26,32 +25,9 @@ export class JobQueue<T> {
         return this.keys.has(key);
     }
 
-    /** Drop queued (not running) jobs matching the predicate. */
-    remove(predicate: (key: string, payload: T) => boolean): number {
-        let removed = 0;
-        for (let i = this.jobs.length - 1; i >= 0; i--) {
-            const job = this.jobs[i]!;
-            if (predicate(job.key, job.payload)) {
-                this.jobs.splice(i, 1);
-                this.keys.delete(job.key);
-                removed++;
-            }
-        }
-
-        return removed;
-    }
-
     /** Queued + running jobs. */
     get size(): number {
         return this.jobs.length + (this.running !== null ? 1 : 0);
-    }
-
-    onIdle(): Promise<void> {
-        if (this.size === 0) {
-            return Promise.resolve();
-        }
-
-        return new Promise(resolve => this.idleWaiters.push(resolve));
     }
 
     private async drain(): Promise<void> {
@@ -72,9 +48,5 @@ export class JobQueue<T> {
             }
             job = this.jobs.shift();
         }
-
-        const waiters = this.idleWaiters;
-        this.idleWaiters = [];
-        waiters.forEach(resolve => resolve());
     }
 }

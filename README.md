@@ -43,6 +43,17 @@ bin/console extensions:configure
 `extensions:configure` copies the prebuilt browser files to `public/extensions/ai-alt/`. Node.js is not needed on
 the server. Run it again after every update of the extension.
 
+Let your web server compress `.wasm` files and cache `/extensions/ai-alt/` for a long time. The ONNX Runtime there has
+27 MB, and 7 MB with gzip. Every URL carries a version, so browsers notice an update. For nginx:
+
+```nginx
+location /extensions/ai-alt/ {
+    gzip on;
+    gzip_types application/wasm text/javascript application/javascript text/css;
+    add_header Cache-Control "public, max-age=31536000, immutable";
+}
+```
+
 ## Configuration
 
 `config/extensions/tomvondracek-aialt.yaml` (created on first use; see [config/config.yaml](config/config.yaml) for
@@ -51,12 +62,13 @@ all options):
 ```yaml
 enabled: true
 auto_on_upload: true          # false = button only
-prewarm_model: true           # start loading the model when an edit page opens
+prewarm_model: true           # start loading the model when the editor turns to an image field
 model: onnx-community/Florence-2-base-ft
+#model_revision: main         # commit, tag or branch; the default model has a tested commit
 task: '<CAPTION>'             # default level; '<DETAILED_CAPTION>' / '<MORE_DETAILED_CAPTION>' = longer, slower
 model_host: https://huggingface.co
 thumbnail: '768×768×max'
-max_length:                   # per level; a single number limits the default `task` only
+max_length:                   # per level, at most 500; a single number limits the default `task` only
   '<CAPTION>': 125
   '<DETAILED_CAPTION>': 250
   '<MORE_DETAILED_CAPTION>': 400
@@ -81,7 +93,12 @@ Saving from the batch page also requires the `edit` permission on each record.
 Without WebGPU the model runs on WebAssembly **single-threaded**: the Bolt admin isn't cross-origin isolated
 (no `COOP`/`COEP` headers), so ONNX Runtime can't use worker threads. Expect several seconds per image there.
 GPUs without `shader-f16` get fp32 weights; if WebGPU fails anyway, the worker falls back to WebAssembly.
-A caption that takes longer than 3 minutes is aborted and the model reloaded, so a hung GPU can't block the queue.
+A caption that takes longer than 3 minutes is aborted and the model reloaded on WebAssembly, so a hung GPU can't block
+the queue. A download of the model that makes no progress for 2 minutes is aborted too.
+
+The model needs a few hundred MB of memory. It is loaded when the editor turns to an image field, not when the page
+opens, and freed after 5 minutes without a caption. With the browser's data saver on, it is loaded only when a text is
+generated.
 
 When no translator is available, the alt stays empty by default and the chip says so. With
 `fallback_without_translator: english` the English caption is written and marked "EN – please translate".
@@ -104,7 +121,7 @@ Download the model repository (`config.json`, `preprocessor_config.json`, `token
 `model_host: /ai-alt-models`. Don't use `public/extensions/ai-alt/`, because `extensions:configure` replaces it.
 
 `model_host` is read like this: a bare origin (`https://huggingface.co`, or a mirror like `https://hf-mirror.com`)
-uses the Hub layout `{model}/resolve/main/…`; a URL with a path (`/ai-alt-models`,
+uses the Hub layout `{model}/resolve/{model_revision}/…`; a URL with a path (`/ai-alt-models`,
 `https://cdn.example.com/models`) is a plain copy, `{model}/…`. If Bolt runs in a subdirectory, include it
 (`/cms/ai-alt-models`). The extension's own assets and thumbnails follow the subdirectory automatically.
 
@@ -113,8 +130,8 @@ uses the Hub layout `{model}/resolve/main/…`; a URL with a path (`/ai-alt-mode
 - Captions come from a small model: they are generic, and sometimes wrong (a kangaroo may become a deer). Review them.
 - The batch page covers top-level `image` / `imagelist` fields; images inside collections and sets are only
   handled in the editor.
-- The batch page runs only while its tab is open. Open it again later to continue: finished images drop out of the
-  list.
+- The batch page runs only while its tab is open. Open it again later to continue: saved images drop out of the
+  list. Texts that are not saved yet are lost with the tab, so the browser asks before it closes.
 - Bolt's `Media` entity has no alt, so only content fields are filled.
 
 ## Development
@@ -149,7 +166,7 @@ bin/console extensions:configure
 | Path | What |
 |---|---|
 | `src/Widget/AiAltWidget.php` | Injects `#ai-alt-config` + `ai-alt.js` before `</body>` on edit pages |
-| `src/Controller/BatchController.php` | Batch page, `missing` (JSON), `save` (JSON, CSRF + `edit` permission, 409 when already filled) |
+| `src/Controller/BatchController.php` | Batch page, `missing` (JSON), `save` (JSON, CSRF + `edit` permission, 409 when already filled), `token` (JSON, after a new login) |
 | `src/Service/*` | Field metadata, locale rules, finder and writer for missing alts |
 | `assets/fields.ts` | The only place that knows Bolt's `Image.vue` markup |
 | `assets/editor.ts` | Buttons, observers, sequential queue, write-back, save notice |

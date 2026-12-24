@@ -9,6 +9,8 @@ import { config, deferred, flush } from './helpers';
 const batchConfig: BatchConfig = {
     missingUrl: '/bolt/ai-alt/missing',
     saveUrl: '/bolt/ai-alt/save',
+    tokenUrl: '/bolt/ai-alt/token',
+    maxAltLength: 500,
     csrfToken: 'tok',
     contentTypes: [
         { slug: 'pages', name: 'Pages' },
@@ -150,7 +152,7 @@ describe('BatchRunner', () => {
         await flush(20);
         await vi.waitFor(() => expect(s.runner.running).toBe(false));
 
-        expect(s.generate).toHaveBeenCalledWith('/thumbs/768×768×max/p1.jpg', { language: 'cs' });
+        expect(s.generate).toHaveBeenCalledWith('/thumbs/768×768×max/p1.jpg', expect.objectContaining({ language: 'cs' }));
         expect(s.row(1).dataset.status).toBe('proposed');
         expect(s.row(1).querySelector('input')!.value).toBe('Alt for /thumbs/768×768×max/p1.jpg');
         expect(s.saved).toHaveLength(0);
@@ -382,7 +384,7 @@ describe('BatchRunner loading', () => {
         await runner.run();
 
         expect(document.querySelector('img')?.getAttribute('src')).toBe('/cms/thumbs/120×90×crop/p1.jpg');
-        expect(generate).toHaveBeenCalledWith('/cms/thumbs/768×768×max/p1.jpg', { language: 'cs' });
+        expect(generate).toHaveBeenCalledWith('/cms/thumbs/768×768×max/p1.jpg', expect.objectContaining({ language: 'cs' }));
     });
 });
 
@@ -615,5 +617,215 @@ describe('bootBatch', () => {
         await vi.waitFor(() => expect(error).toHaveBeenCalledWith('[ai-alt] could not load missing alts', expect.any(Error)));
         vi.unstubAllGlobals();
         error.mockRestore();
+    });
+});
+
+describe('BatchRunner when the session has ended', () => {
+    const LOGIN_PAGE = (): Response => {
+        const response = new Response('<form action="/bolt/login">', { status: 200, headers: { 'Content-Type': 'text/html' } });
+        Object.defineProperty(response, 'redirected', { value: true });
+        return response;
+    };
+
+    function withSession() {
+        const session = { alive: true, token: 'tok' };
+        const s = setup();
+        const saved: string[] = [];
+        s.fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+            if (!session.alive) {
+                return LOGIN_PAGE();
+            }
+            if (init?.method === 'POST') {
+                if ((init.headers as Record<string, string>)['X-CSRF-Token'] !== session.token) {
+                    return jsonResponse({ status: 'error', code: 'invalid-token', message: 'Invalid CSRF token.' }, 403);
+                }
+                saved.push((JSON.parse(init.body as string) as { alt: string }).alt);
+                return jsonResponse({ status: 'saved' });
+            }
+            return url.includes('/token') ? jsonResponse({ token: session.token }) : jsonResponse({ items: [item(1)], total: 1 });
+        });
+
+        return { ...s, session, saved };
+    }
+
+    it('does not take the login page for a saved text, and saves once the user is back', async () => {
+        const s = withSession();
+        await s.runner.load();
+        await s.runner.run();
+        const row = s.runner.rows[0]!;
+        const text = row.input.value;
+
+        s.session.alive = false;
+        await s.runner.save(row);
+        expect(row.status).toBe('error');
+        expect(row.statusCell.textContent).toContain('Log in again');
+        expect(row.input.value).toBe(text);
+
+        // Logged in again in another tab: a new session with a new token.
+        s.session.alive = true;
+        s.session.token = 'new';
+        await s.runner.save(row);
+        expect(row.status).toBe('saved');
+        expect(s.saved).toEqual([text]);
+    });
+
+    it('gets a new token by itself after "remember me" has renewed the session', async () => {
+        const s = withSession();
+        await s.runner.load();
+        await s.runner.run();
+        s.session.token = 'new';
+
+        await s.runner.save(s.runner.rows[0]!);
+        expect(s.runner.rows[0]!.status).toBe('saved');
+    });
+
+    it('does not ask for a token over and over', async () => {
+        const s = withSession();
+        await s.runner.load();
+        await s.runner.run();
+        s.fetchMock.mockImplementation(async (url: string) =>
+            url.includes('/token')
+                ? jsonResponse({ token: 'x' })
+                : jsonResponse({ status: 'error', code: 'invalid-token', message: 'no' }, 403),
+        );
+        s.fetchMock.mockClear();
+
+        await s.runner.save(s.runner.rows[0]!);
+        expect(s.runner.rows[0]!.status).toBe('error');
+        expect(s.fetchMock).toHaveBeenCalledTimes(3);
+    });
+});
+
+describe('BatchRunner when the model fails', () => {
+    it('stops at a model that cannot be loaded, and goes on with the next Start', async () => {
+        let online = false;
+        const generate = vi.fn(async (): Promise<AltOutcome> => {
+            if (!online) {
+                throw new CaptionError('network down', 'load-failed');
+            }
+            return { status: 'ok', alt: 'A dog', english: 'x', ms: 1 };
+        });
+        const s = setup({ generate, pages: [[item(1), item(2), item(3)]] });
+        await s.runner.load();
+
+        await s.runner.run();
+        expect(generate).toHaveBeenCalledTimes(1);
+        expect(s.runner.rows.map(row => row.status)).toEqual(['pending', 'pending', 'pending']);
+        expect(s.container.querySelector('.ai-alt-batch__progress')?.textContent).toContain('network down');
+        expect(s.container.querySelector<HTMLButtonElement>('.ai-alt-batch__toolbar button')?.textContent).toBe('Start');
+
+        online = true;
+        await s.runner.run();
+        expect(s.runner.rows.map(row => row.status)).toEqual(['proposed', 'proposed', 'proposed']);
+        expect(s.container.querySelector('.ai-alt-batch__progress')?.textContent).not.toContain('network down');
+    });
+
+    it('tries images that failed again with the next Start, but only those', async () => {
+        const generate = vi.fn(async (url: string): Promise<AltOutcome> => ({ status: 'ok', alt: url, english: 'x', ms: 1 }));
+        generate.mockRejectedValueOnce(new CaptionError('HTTP 502', 'fetch-failed'));
+        const s = setup({ generate });
+        await s.runner.load();
+        await s.runner.run();
+        expect(s.runner.rows.map(row => row.status)).toEqual(['error', 'proposed']);
+        expect(s.container.querySelector('.ai-alt-batch__progress')?.textContent).toBe('0 / 2');
+
+        await s.runner.run();
+        expect(s.runner.rows.map(row => row.status)).toEqual(['proposed', 'proposed']);
+        expect(generate).toHaveBeenCalledTimes(3);
+    });
+
+    it('offers Save only when there is a text', async () => {
+        const s = setup({
+            generate: async () => {
+                throw new CaptionError('HTTP 502', 'fetch-failed');
+            },
+        });
+        await s.runner.load();
+        await s.runner.run();
+        const row = s.runner.rows[0]!;
+        expect(row.acceptButton.disabled).toBe(true);
+
+        row.input.value = 'Typed by hand';
+        row.input.dispatchEvent(new Event('input'));
+        expect(row.acceptButton.disabled).toBe(false);
+        await s.runner.save(row);
+        expect(row.status).toBe('saved');
+    });
+});
+
+describe('BatchRunner page', () => {
+    function nameOf(element: Element): string {
+        return (element.getAttribute('aria-label') ?? element.textContent ?? '').trim();
+    }
+
+    it('names every control, with the record it belongs to', async () => {
+        const s = setup();
+        await s.runner.load();
+
+        for (const control of s.row(1).querySelectorAll('input, button')) {
+            expect(nameOf(control)).toContain('Page 1');
+        }
+        expect(nameOf(s.container.querySelector('select')!)).not.toBe('');
+        expect(s.container.querySelector('select')!.hasAttribute('aria-label')).toBe(true);
+        for (const header of s.container.querySelectorAll('th')) {
+            expect(nameOf(header)).not.toBe('');
+        }
+        expect(s.runner.rows[0]!.statusCell.getAttribute('role')).toBe('status');
+    });
+
+    it('limits the text to what the server accepts', async () => {
+        const s = setup();
+        await s.runner.load();
+        expect(s.runner.rows[0]!.input.maxLength).toBe(500);
+    });
+
+    it('asks before the tab is closed while texts wait for review', async () => {
+        const s = setup({ pages: [[item(1)]] });
+        const closing = (): boolean => {
+            const event = new Event('beforeunload', { cancelable: true });
+            window.dispatchEvent(event);
+            return event.defaultPrevented;
+        };
+        await s.runner.load();
+        expect(closing()).toBe(false);
+
+        await s.runner.run();
+        expect(closing()).toBe(true);
+
+        await s.runner.save(s.runner.rows[0]!);
+        expect(closing()).toBe(false);
+    });
+
+    it('explains a refused save in the language of the user', async () => {
+        const codes = {
+            'not-allowed': 'You are not allowed to edit this content.',
+            'invalid-length': 'The ALT text is empty or too long.',
+            'not-found': 'The image or its content no longer exists.',
+            busy: 'Someone else is saving this record. Please try again.',
+            'something-new': 'Not saved: Only in English.',
+        };
+        for (const [code, text] of Object.entries(codes)) {
+            const s = setup({ save: () => jsonResponse({ status: 'error', code, message: 'Only in English.' }, 400) });
+            await s.runner.load();
+            await s.runner.run();
+            await s.runner.save(s.runner.rows[0]!);
+            expect(s.runner.rows[0]!.statusCell.textContent).toBe(text);
+        }
+    });
+
+    it('says when it is translating', async () => {
+        const wait = deferred<AltOutcome>();
+        const s = setup();
+        s.generate.mockImplementation((async (_url: string, context: { onTranslate?: () => void }) => {
+            context.onTranslate?.();
+            return wait.promise;
+        }) as never);
+        await s.runner.load();
+        const running = s.runner.run();
+        await flush();
+
+        expect(s.runner.rows[0]!.statusCell.textContent).toBe('Translating…');
+        wait.resolve({ status: 'ok', alt: 'Pes', english: 'x', ms: 1 });
+        await running;
     });
 });

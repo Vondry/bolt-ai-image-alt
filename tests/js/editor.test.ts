@@ -70,7 +70,9 @@ function upload(s: Setup, prefix: string, filename: string): void {
 
 async function settle(s: Setup): Promise<void> {
     await flush();
-    await (s.controller as unknown as { queue: { onIdle(): Promise<void> } }).queue.onIdle();
+    while (s.controller.pendingJobs > 0) {
+        await flush();
+    }
     await flush();
 }
 
@@ -119,10 +121,10 @@ describe('EditorController', () => {
         expect(s.button('fields[image]').disabled).toBe(true);
         await settle(s);
 
-        expect(s.deps.provider.generate).toHaveBeenCalledWith('/thumbs/768×768×max/2024/05/bagr%201.jpg', {
-            language: 'cs',
-            task: '<CAPTION>',
-        });
+        expect(s.deps.provider.generate).toHaveBeenCalledWith(
+            '/thumbs/768×768×max/2024/05/bagr%201.jpg',
+            expect.objectContaining({ language: 'cs', task: '<CAPTION>' }),
+        );
         const alt = s.input('fields[image]', 'alt');
         expect(alt.value).toBe('A yellow excavator');
         expect(alt.dataset.aiAlt).toBe(GENERATED_MARKER);
@@ -138,7 +140,10 @@ describe('EditorController', () => {
         upload(s, 'fields[gallery][0]', 'g.jpg');
         await settle(s);
 
-        expect(s.deps.provider.generate).toHaveBeenCalledWith(expect.any(String), { language: 'en', task: '<CAPTION>' });
+        expect(s.deps.provider.generate).toHaveBeenCalledWith(
+            expect.any(String),
+            expect.objectContaining({ language: 'en', task: '<CAPTION>' }),
+        );
     });
 
     it('never overwrites an alt the editor already has', async () => {
@@ -250,7 +255,10 @@ describe('EditorController', () => {
         expect(s.deps.primeTranslator).toHaveBeenCalledWith(['cs']);
         await settle(s);
 
-        expect(s.deps.provider.generate).toHaveBeenCalledWith(expect.any(String), { language: 'cs', task: '<MORE_DETAILED_CAPTION>' });
+        expect(s.deps.provider.generate).toHaveBeenCalledWith(
+            expect.any(String),
+            expect.objectContaining({ language: 'cs', task: '<MORE_DETAILED_CAPTION>' }),
+        );
         expect(s.input('fields[image]', 'alt').value).toBe('A yellow excavator');
     });
 
@@ -453,19 +461,35 @@ describe('EditorController', () => {
         expect(document.querySelector('.ai-alt-notice')).toBeNull();
     });
 
-    it('pre-warms the model once image fields exist', async () => {
-        const s = setup('');
+    it('loads the model when the editor turns to an image, not when the page opens', async () => {
+        const s = setup(`<input name="title">${imageFieldHtml('fields[image]')}${imageFieldHtml('fields[gallery][0]')}`);
         s.controller.start();
         active = s.controller;
+        await flush();
+        document.querySelector('[name="title"]')!.dispatchEvent(new Event('focusin', { bubbles: true }));
+        document.querySelector('[name="title"]')!.dispatchEvent(new Event('pointerdown', { bubbles: true }));
         expect(s.deps.warmUp).not.toHaveBeenCalled();
 
-        document.getElementById('editcontent')!.insertAdjacentHTML('beforeend', imageFieldHtml('fields[image]'));
-        await flush();
+        s.input('fields[image]', 'filename').dispatchEvent(new Event('pointerdown', { bubbles: true }));
         expect(s.deps.warmUp).toHaveBeenCalledTimes(1);
 
-        document.getElementById('editcontent')!.insertAdjacentHTML('beforeend', imageFieldHtml('fields[gallery][0]'));
-        await flush();
+        s.input('fields[gallery][0]', 'filename').dispatchEvent(new Event('dragenter', { bubbles: true }));
         expect(s.deps.warmUp).toHaveBeenCalledTimes(1);
+    });
+
+    it('does not load the model in advance when it is turned off or the connection is metered', async () => {
+        for (const overrides of [{ prewarmModel: false }, { autoOnUpload: false }, {}]) {
+            const s = setup(imageFieldHtml('fields[image]'), overrides);
+            Object.defineProperty(navigator, 'connection', {
+                value: { saveData: Object.keys(overrides).length === 0 },
+                configurable: true,
+            });
+            s.controller.start();
+            s.input('fields[image]', 'alt').dispatchEvent(new Event('focusin', { bubbles: true }));
+            expect(s.deps.warmUp).not.toHaveBeenCalled();
+            s.controller.stop();
+        }
+        delete (navigator as { connection?: unknown }).connection;
     });
 
     it('logs a failed pre-warm', async () => {
@@ -474,6 +498,7 @@ describe('EditorController', () => {
         s.deps.warmUp.mockRejectedValueOnce(new Error('no model'));
         s.controller.start();
         active = s.controller;
+        s.input('fields[image]', 'filename').dispatchEvent(new Event('pointerdown', { bubbles: true }));
         await flush();
 
         expect(warn).toHaveBeenCalledWith('[ai-alt] model pre-warm failed', expect.any(Error));
@@ -486,6 +511,9 @@ describe('EditorController', () => {
         delete (s.deps as { scheduleIdle?: unknown }).scheduleIdle;
         s.controller.start();
         active = s.controller;
+        const touch = (at: Setup): boolean =>
+            at.input('fields[image]', 'filename').dispatchEvent(new Event('pointerdown', { bubbles: true }));
+        touch(s);
 
         expect(s.deps.warmUp).not.toHaveBeenCalled();
         vi.advanceTimersByTime(1500);
@@ -497,6 +525,7 @@ describe('EditorController', () => {
         const second = setup(imageFieldHtml('fields[image]'));
         delete (second.deps as { scheduleIdle?: unknown }).scheduleIdle;
         second.controller.start();
+        touch(second);
         expect(ric).toHaveBeenCalled();
         expect(second.deps.warmUp).toHaveBeenCalledTimes(1);
         second.controller.stop();
@@ -607,7 +636,123 @@ describe('EditorController', () => {
         upload(s, 'fields[image]', 'a.jpg');
         await settle(s);
 
-        expect(s.deps.provider.generate).toHaveBeenCalledWith('/cms/thumbs/768×768×max/a.jpg', { language: 'cs', task: '<CAPTION>' });
+        expect(s.deps.provider.generate).toHaveBeenCalledWith(
+            '/cms/thumbs/768×768×max/a.jpg',
+            expect.objectContaining({ language: 'cs', task: '<CAPTION>' }),
+        );
+    });
+});
+
+describe('EditorController and texts that no longer fit', () => {
+    let active: EditorController | null = null;
+    afterEach(() => {
+        active?.stop();
+        active = null;
+    });
+
+    function startWith(html: string, generate: (url: string) => Promise<AltOutcome>, overrides: Partial<AiAltConfig> = {}): Setup {
+        const s = setup(html, overrides, generate);
+        s.controller.start();
+        active = s.controller;
+        return s;
+    }
+
+    it('describes a replaced image again when the text was generated', async () => {
+        const s = startWith(imageFieldHtml('fields[image]'), async url => ok(url.includes('dog') ? 'A dog' : 'A car'));
+        upload(s, 'fields[image]', 'dog.jpg');
+        await settle(s);
+        expect(s.input('fields[image]', 'alt').value).toBe('A dog');
+
+        upload(s, 'fields[image]', 'car.jpg');
+        await settle(s);
+        expect(s.input('fields[image]', 'alt').value).toBe('A car');
+        expect(s.input('fields[image]', 'alt').dataset.aiAlt).toBe(GENERATED_MARKER);
+    });
+
+    it('removes the text of a replaced image when it may not generate a new one', async () => {
+        const s = startWith(imageFieldHtml('fields[image]', 'dog.jpg'), async () => ok('A dog'), { autoOnUpload: false });
+        s.button('fields[image]').click();
+        await settle(s);
+
+        upload(s, 'fields[image]', 'car.jpg');
+        await settle(s);
+        expect(s.input('fields[image]', 'alt').value).toBe('');
+        expect(s.deps.provider.generate).toHaveBeenCalledTimes(1);
+    });
+
+    it('keeps a text that the editor has changed', async () => {
+        const s = startWith(imageFieldHtml('fields[image]'), async () => ok('A dog'));
+        upload(s, 'fields[image]', 'dog.jpg');
+        await settle(s);
+        const alt = s.input('fields[image]', 'alt');
+        alt.value = 'Our dog Rex';
+        alt.dispatchEvent(new Event('input', { bubbles: true }));
+
+        upload(s, 'fields[image]', 'rex.jpg');
+        await settle(s);
+        expect(alt.value).toBe('Our dog Rex');
+    });
+
+    it('replaces the text that the editor asked to replace, also after a click for the translation', async () => {
+        const s = startWith(imageFieldHtml('fields[image]', 'dog.jpg', 'old text'), async () => ({
+            status: 'needs-gesture',
+            english: 'A dog',
+            ms: 1,
+        }));
+        s.button('fields[image]').click();
+        await settle(s);
+        expect(s.input('fields[image]', 'alt').value).toBe('old text');
+
+        document.body.click();
+        await flush(10);
+        expect(s.input('fields[image]', 'alt').value).toBe('[cs] A dog');
+    });
+
+    it('asks for a new description only when the editor asks for one', async () => {
+        const s = startWith(imageFieldHtml('fields[image]'), async () => ok('A dog'));
+        upload(s, 'fields[image]', 'dog.jpg');
+        await settle(s);
+        s.button('fields[image]').click();
+        await settle(s);
+
+        expect(s.deps.provider.generate.mock.calls.map(call => (call[1] as { fresh?: boolean }).fresh)).toEqual([false, true]);
+    });
+
+    it('says when it is translating', async () => {
+        const wait = deferred<AltOutcome>();
+        const s = setup(imageFieldHtml('fields[image]'), {}, (async (_url: string, context: { onTranslate?: () => void }) => {
+            context.onTranslate?.();
+            return wait.promise;
+        }) as never);
+        s.controller.start();
+        active = s.controller;
+        upload(s, 'fields[image]', 'dog.jpg');
+        await flush();
+
+        expect(s.chip('fields[image]').textContent).toBe('Translating…');
+        wait.resolve(ok('Pes'));
+        await settle(s);
+    });
+});
+
+describe('EditorController with Bolt saving in the background (`ajaxy_saving`)', () => {
+    it('shows the notice, and lets Bolt know that the form has changed', async () => {
+        const wait = deferred<AltOutcome>();
+        const s = setup(`${imageFieldHtml('fields[image]')}<button type="button" name="save">Save</button>`, {}, () => wait.promise);
+        s.controller.start();
+        const changes = vi.fn();
+        document.addEventListener('change', changes);
+        upload(s, 'fields[image]', 'dog.jpg');
+        await flush();
+
+        document.querySelector<HTMLButtonElement>('button[name="save"]')!.click();
+        expect(document.querySelector('.ai-alt-notice')?.textContent).toContain('1 ALT text(s) are still being generated');
+
+        wait.resolve(ok('A dog'));
+        await settle(s);
+        expect(changes.mock.calls.map(call => (call[0] as Event).target)).toEqual([s.input('fields[image]', 'alt')]);
+        document.removeEventListener('change', changes);
+        s.controller.stop();
     });
 });
 

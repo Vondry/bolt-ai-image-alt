@@ -40,6 +40,15 @@
     "batchField": "Поле",
     "batchImage": "Изображение",
     "batchProposal": "ALT-текст",
-    "batchLoadMore": "Загрузить ещё",
-    "batchLoadFailed": "Не удалось загрузить список: {message}"
+    "batchLoadFailed": "Не удалось загрузить список: {message}",
+    "loadFailed": "Не удалось загрузить модель: {message}",
+    "sessionExpired": "Вы вышли из системы. Войдите снова в другой вкладке и сохраните этот текст ещё раз.",
+    "saveFailed": "Не сохранено: {message}",
+    "saveNotAllowed": "Вам нельзя изменять это содержимое.",
+    "saveTooLong": "Текст ALT пуст или слишком длинный.",
+    "saveNotFound": "Изображение или его содержимое больше не существует.",
+    "saveBusy": "Эту запись сохраняет кто-то другой. Попробуйте ещё раз.",
+    "batchActions": "Действия",
+    "batchDisabled": "AI ALT отключён в {file}.",
+    "batchNoScript": "Требуется JavaScript."
 }

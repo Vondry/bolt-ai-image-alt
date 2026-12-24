@@ -108,9 +108,29 @@ final class Fixtures
             ) {
             }
 
-            public function byContentType(string $contentType): iterable
+            public function values(string $contentType, array $fields): iterable
             {
-                return array_values(array_filter($this->contents, static fn (Content $c): bool => $c->getContentType() === $contentType));
+                foreach ($this->contents as $content) {
+                    if ($content->getContentType() !== $contentType) {
+                        continue;
+                    }
+
+                    foreach ($content->getRawFields() as $field) {
+                        foreach (in_array($field->getName(), $fields, true) ? $field->getTranslations() : [] as $translation) {
+                            yield [
+                                'contentId' => (int) $content->getId(),
+                                'field' => $field->getName(),
+                                'locale' => (string) $translation->getLocale(),
+                                'value' => $translation->getValue(),
+                            ];
+                        }
+                    }
+                }
+            }
+
+            public function byIds(array $ids): iterable
+            {
+                return array_values(array_filter($this->contents, static fn (Content $c): bool => in_array($c->getId(), $ids, true)));
             }
 
             public function find(int $id): ?Content
