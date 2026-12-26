@@ -6,6 +6,19 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.1.1] - 2026-12-26
+
+### Changed
+
+- The browser files in `public/` are rebuilt with Vite 8.4.6. Their source, Transformers.js and the
+  ONNX Runtime files are unchanged.
+
+### Development
+
+- Tested on PHP 8.6 too.
+- Development dependencies updated: PHPStan 2.4.1 and ECS 13.3.28.
+- Build and test tools updated: Vite 8.4.6, typescript-eslint 8.77 and globals 17.15.1.
+
 ## [1.1.0] - 2026-12-24
 
 ### Upgrading
@@ -178,7 +191,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   generation after upload, a batch page for missing alts, an "AI – please
   review" marker and a UI in 11 languages.
 
-[Unreleased]: https://github.com/Vondry/bolt-ai-image-alt/compare/v1.1.0...HEAD
+[Unreleased]: https://github.com/Vondry/bolt-ai-image-alt/compare/v1.1.1...HEAD
+[1.1.1]: https://github.com/Vondry/bolt-ai-image-alt/compare/v1.1.0...v1.1.1
 [1.1.0]: https://github.com/Vondry/bolt-ai-image-alt/compare/v1.0.8...v1.1.0
 [1.0.8]: https://github.com/Vondry/bolt-ai-image-alt/compare/v1.0.7...v1.0.8
 [1.0.7]: https://github.com/Vondry/bolt-ai-image-alt/compare/v1.0.6...v1.0.7
