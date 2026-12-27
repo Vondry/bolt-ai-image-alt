@@ -6,6 +6,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-27
+
 ### Upgrading
 
 - Run `bin/console extensions:configure` and clear the cache, as after every update.
@@ -230,7 +232,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   generation after upload, a batch page for missing alts, an "AI – please
   review" marker and a UI in 11 languages.
 
-[Unreleased]: https://github.com/Vondry/bolt-ai-image-alt/compare/v1.1.1...HEAD
+[Unreleased]: https://github.com/Vondry/bolt-ai-image-alt/compare/v1.2.0...HEAD
+[1.2.0]: https://github.com/Vondry/bolt-ai-image-alt/compare/v1.1.1...v1.2.0
 [1.1.1]: https://github.com/Vondry/bolt-ai-image-alt/compare/v1.1.0...v1.1.1
 [1.1.0]: https://github.com/Vondry/bolt-ai-image-alt/compare/v1.0.8...v1.1.0
 [1.0.8]: https://github.com/Vondry/bolt-ai-image-alt/compare/v1.0.7...v1.0.8
