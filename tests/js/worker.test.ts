@@ -193,6 +193,25 @@ describe('worker helpers', () => {
         await expect(worker.dropOldFiles('https://huggingface.co', 'onnx/model', 'abc')).resolves.toBeUndefined();
     });
 
+    it('keeps the files of a revision with a slash', async () => {
+        // Transformers.js encodes the revision: `refs/pr/3` is Hugging Face's name for a pull request.
+        const urls = [
+            'https://huggingface.co/onnx/model/resolve/refs%2Fpr%2F3/config.json',
+            'https://huggingface.co/onnx/model/resolve/refs%2Fpr%2F2/config.json',
+            'https://huggingface.co/onnx/model/resolve/main/config.json',
+        ];
+        const cache = {
+            keys: vi.fn(async () => urls.map(url => ({ url }))),
+            delete: vi.fn(async () => true),
+        };
+        vi.stubGlobal('caches', { open: vi.fn(async () => cache) });
+
+        await worker.dropOldFiles('https://huggingface.co', 'onnx/model', 'refs/pr/3');
+
+        expect(cache.delete.mock.calls).toEqual([[{ url: urls[1] }], [{ url: urls[2] }]]);
+        vi.unstubAllGlobals();
+    });
+
     it('tells the Hub layout from plain self-hosted files', () => {
         const base = 'https://site.test/bolt/edit/1';
         expect(worker.usesHubLayout('https://huggingface.co', base)).toBe(true);
