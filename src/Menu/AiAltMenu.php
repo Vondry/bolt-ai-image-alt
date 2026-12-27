@@ -28,7 +28,7 @@ class AiAltMenu implements ExtensionBackendMenuInterface
     {
         $config = $this->configLoader->load();
 
-        if (! $config->enabled || ! $this->authorizationChecker->isGranted($config->batchPagePermission)) {
+        if (! $config->enabled || ! $config->allowsBatchPage($this->authorizationChecker->isGranted(...))) {
             return;
         }
 

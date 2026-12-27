@@ -56,6 +56,7 @@ final readonly class AiAltConfig
      * @param array<string, int> $maxLengths per task
      * @param list<string> $includeContentTypes
      * @param list<string> $excludeContentTypes
+     * @param list<string> $batchPagePermissions one of them is enough; none = nobody
      */
     private function __construct(
         public bool $enabled,
@@ -72,7 +73,7 @@ final readonly class AiAltConfig
         public string $fallbackWithoutTranslator,
         public array $includeContentTypes,
         public array $excludeContentTypes,
-        public string $batchPagePermission,
+        public array $batchPagePermissions,
     ) {
     }
 
@@ -82,7 +83,6 @@ final readonly class AiAltConfig
     public static function fromArray(array $config): self
     {
         $contentTypes = is_array($config['contenttypes'] ?? null) ? $config['contenttypes'] : [];
-        $permissions = is_array($config['permissions'] ?? null) ? $config['permissions'] : [];
 
         $task = self::string($config, 'task', self::DEFAULTS['task']);
         if (! in_array($task, self::TASKS, true)) {
@@ -98,8 +98,6 @@ final readonly class AiAltConfig
 
         $model = self::string($config, 'model', self::DEFAULTS['model']);
 
-        $batchPermission = $permissions['batch_page'] ?? null;
-
         return new self(
             enabled: self::bool($config, 'enabled'),
             autoOnUpload: self::bool($config, 'auto_on_upload'),
@@ -114,9 +112,7 @@ final readonly class AiAltConfig
             fallbackWithoutTranslator: $fallback,
             includeContentTypes: self::stringList($contentTypes['include'] ?? []),
             excludeContentTypes: self::stringList($contentTypes['exclude'] ?? []),
-            batchPagePermission: is_string($batchPermission) && $batchPermission !== ''
-                ? $batchPermission
-                : self::DEFAULTS['permissions']['batch_page'],
+            batchPagePermissions: self::batchPagePermissions($config['permissions'] ?? null),
         );
     }
 
@@ -127,6 +123,14 @@ final readonly class AiAltConfig
         }
 
         return $this->includeContentTypes === [] || in_array($slug, $this->includeContentTypes, true);
+    }
+
+    /**
+     * @param callable(string): bool $isGranted
+     */
+    public function allowsBatchPage(callable $isGranted): bool
+    {
+        return array_any($this->batchPagePermissions, static fn (string $permission): bool => $isGranted($permission));
     }
 
     /**
@@ -149,6 +153,25 @@ final readonly class AiAltConfig
             'maxLengths' => $this->maxLengths,
             'fallbackWithoutTranslator' => $this->fallbackWithoutTranslator,
         ];
+    }
+
+    /**
+     * `permissions.batch_page`: a role, or a list of them as in Bolt's `permissions.yaml`. The default is
+     * only for a setting that is not there or empty. Anything else that makes no sense lets nobody in,
+     * rather than more people than the owner wrote.
+     *
+     * @return list<string>
+     */
+    private static function batchPagePermissions(mixed $permissions): array
+    {
+        // Not a map: `permissions: ROLE_ADMIN`.
+        if (is_array($permissions) && ($permissions === [] || ! array_is_list($permissions))) {
+            $permissions = $permissions['batch_page'] ?? null;
+        }
+
+        return $permissions === null || $permissions === ''
+            ? [self::DEFAULTS['permissions']['batch_page']]
+            : self::stringList($permissions);
     }
 
     /**

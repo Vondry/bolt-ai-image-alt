@@ -29,6 +29,7 @@ final class BatchDatabaseTest extends TestCase
 {
     private Database $database;
     private Config $boltConfig;
+    private ContentExtension $contentExtension;
 
     protected function setUp(): void
     {
@@ -37,6 +38,8 @@ final class BatchDatabaseTest extends TestCase
             'localize' => false,
         ];
         $pages = Fixtures::contentType([
+            // Bolt sets it for every ContentType.
+            'title_format' => '{title}',
             'fields' => [
                 'title' => [
                     'type' => 'text',
@@ -89,6 +92,7 @@ final class BatchDatabaseTest extends TestCase
             ->willReturn('A page');
         $contentExtension->method('getListFormat')
             ->willReturn('A page');
+        $this->contentExtension = $contentExtension;
         $this->database = new Database($this->boltConfig, self::createStub(ManagerRegistry::class), $contentExtension);
     }
 
@@ -130,6 +134,22 @@ final class BatchDatabaseTest extends TestCase
 
         // The values, the one record with a missing text with its blocks, and its author.
         self::assertLessThan(15, count($this->database->queries));
+    }
+
+    /**
+     * That is every record, on a site that has just installed the extension.
+     */
+    public function testRecordsWithoutATextCostNoQueriesOfTheirOwn(): void
+    {
+        for ($id = 1; $id <= 60; ++$id) {
+            $this->pageWithBlocks($id, '');
+        }
+
+        $this->database->queries = [];
+        self::assertCount(60, $this->finder()->find());
+
+        // The values, the records, and their author.
+        self::assertLessThan(5, count($this->database->queries));
     }
 
     /**
@@ -222,6 +242,6 @@ final class BatchDatabaseTest extends TestCase
         $fileLocator->method('exists')
             ->willReturn(true);
 
-        return new MissingAltFinder($this->boltConfig, new DoctrineContentSource($this->database->entityManager), new FieldMetaProvider(), $loader, $fileLocator, 'cs');
+        return new MissingAltFinder($this->boltConfig, new DoctrineContentSource($this->database->entityManager), new FieldMetaProvider(), $loader, $fileLocator, 'cs', $this->contentExtension);
     }
 }

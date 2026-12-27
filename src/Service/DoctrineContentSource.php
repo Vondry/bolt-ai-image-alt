@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Tomvondracek\AiAlt\Service;
 
 use Bolt\Entity\Content;
+use Bolt\Entity\Field\CollectionField;
+use Bolt\Entity\Field\SetField;
 use Bolt\Entity\FieldTranslation;
 use Doctrine\ORM\AbstractQuery;
 use Doctrine\ORM\EntityManagerInterface;
@@ -62,25 +64,32 @@ final readonly class DoctrineContentSource implements ContentSource
 
     /**
      * Loads records in chunks, with their fields and field translations
-     * fetch-joined: a plain `findBy()` loads those per record. Bolt still runs a
-     * query for every set and collection.
+     * fetch-joined: a plain `findBy()` loads those per record. For every set and
+     * collection that is loaded, Bolt runs another query, so they are left out
+     * unless the caller needs them.
      *
      * Each record is detached once the caller is done with it, so a large site
      * does not keep every record in the identity map.
      */
-    public function byIds(array $ids): iterable
+    public function byIds(array $ids, bool $complete = false): iterable
     {
         foreach (array_chunk($ids, self::CHUNK_SIZE) as $chunk) {
-            /** @var list<Content> $contents */
-            $contents = $this->entityManager->createQueryBuilder()
+            $query = $this->entityManager->createQueryBuilder()
                 ->select('c', 'f', 't')
                 ->from(Content::class, 'c')
                 ->leftJoin('c.fields', 'f')
                 ->leftJoin('f.translations', 't')
                 ->where('c.id IN (:ids)')
                 ->setParameter('ids', $chunk)
-                ->orderBy('c.id', 'ASC')
-                ->getQuery()
+                ->orderBy('c.id', 'ASC');
+
+            if (! $complete) {
+                $query->andWhere('f.parent IS NULL')
+                    ->andWhere(sprintf('f NOT INSTANCE OF (%s, %s)', SetField::class, CollectionField::class));
+            }
+
+            /** @var list<Content> $contents */
+            $contents = $query->getQuery()
                 ->getResult();
 
             foreach ($contents as $content) {

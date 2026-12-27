@@ -128,7 +128,7 @@ final class Fixtures
                 }
             }
 
-            public function byIds(array $ids): iterable
+            public function byIds(array $ids, bool $complete = false): iterable
             {
                 return array_values(array_filter($this->contents, static fn (Content $c): bool => in_array($c->getId(), $ids, true)));
             }

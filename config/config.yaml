@@ -56,5 +56,7 @@ contenttypes:
   exclude: []
 
 permissions:
-  # Role (or Bolt global permission) needed to open the batch page.
+  # Role (or Bolt global permission) needed to open the batch page, or a list of them, of
+  # which one is enough: [ROLE_ADMIN, ROLE_CHIEF_EDITOR]. An empty list, or a value that is
+  # neither, closes the page for everybody.
   batch_page: ROLE_EDITOR

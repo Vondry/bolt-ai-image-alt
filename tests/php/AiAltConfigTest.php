@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tomvondracek\AiAlt\Tests;
 
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 use Tomvondracek\AiAlt\AiAltConfig;
 use Tomvondracek\AiAlt\AiAltConfigLoader;
@@ -27,7 +28,7 @@ final class AiAltConfigTest extends TestCase
         self::assertSame(AiAltConfig::FALLBACK_EMPTY, $config->fallbackWithoutTranslator);
         self::assertSame([], $config->includeContentTypes);
         self::assertSame([], $config->excludeContentTypes);
-        self::assertSame('ROLE_EDITOR', $config->batchPagePermission);
+        self::assertSame(['ROLE_EDITOR'], $config->batchPagePermissions);
     }
 
     public function testShippedConfigFileMatchesDefaults(): void
@@ -69,7 +70,7 @@ final class AiAltConfigTest extends TestCase
         self::assertSame(AiAltConfig::FALLBACK_ENGLISH, $config->fallbackWithoutTranslator);
         self::assertSame(['pages', 'entries'], $config->includeContentTypes);
         self::assertSame(['blocks'], $config->excludeContentTypes);
-        self::assertSame('ROLE_ADMIN', $config->batchPagePermission);
+        self::assertSame(['ROLE_ADMIN'], $config->batchPagePermissions);
     }
 
     public function testMaxLengthPerTask(): void
@@ -118,13 +119,40 @@ final class AiAltConfigTest extends TestCase
         yield 'max length as a list' => [['max_length' => [80]], 'maxLengths', AiAltConfig::DEFAULT_MAX_LENGTHS];
         yield 'empty model' => [['model' => '  '], 'model', 'onnx-community/Florence-2-base-ft'];
         yield 'non-string model' => [['model' => ['x']], 'model', 'onnx-community/Florence-2-base-ft'];
-        yield 'empty permission' => [['permissions' => ['batch_page' => '']], 'batchPagePermission', 'ROLE_EDITOR'];
-        yield 'permissions not an array' => [['permissions' => 'ROLE_ADMIN'], 'batchPagePermission', 'ROLE_EDITOR'];
+        yield 'empty permission' => [['permissions' => ['batch_page' => '']], 'batchPagePermissions', ['ROLE_EDITOR']];
+        yield 'permission without a value' => [['permissions' => ['batch_page' => null]], 'batchPagePermissions', ['ROLE_EDITOR']];
+        yield 'permissions without a value' => [['permissions' => null], 'batchPagePermissions', ['ROLE_EDITOR']];
+        yield 'empty permissions' => [['permissions' => []], 'batchPagePermissions', ['ROLE_EDITOR']];
+        yield 'another permission' => [['permissions' => ['other' => 'ROLE_ADMIN']], 'batchPagePermissions', ['ROLE_EDITOR']];
         yield 'contenttypes not an array' => [['contenttypes' => 'pages'], 'includeContentTypes', []];
         yield 'include with junk' => [['contenttypes' => ['include' => ['pages', '', 5, null]]], 'includeContentTypes', ['pages']];
         yield 'include as int' => [['contenttypes' => ['include' => 5]], 'includeContentTypes', []];
         yield 'bool as string' => [['enabled' => 'false'], 'enabled', false];
         yield 'bool as yes' => [['auto_on_upload' => 'yes'], 'autoOnUpload', true];
+    }
+
+    /**
+     * Not the default: that would let in more people than the owner wrote.
+     *
+     * @param list<string> $expected
+     */
+    #[TestWith([['batch_page' => ['ROLE_ADMIN', 'ROLE_CHIEF_EDITOR']], ['ROLE_ADMIN', 'ROLE_CHIEF_EDITOR']])]
+    #[TestWith([['batch_page' => ['ROLE_ADMIN', '', 5, null, ['ROLE_EDITOR']]], ['ROLE_ADMIN']])]
+    #[TestWith([['batch_page' => []], []])]
+    #[TestWith([['batch_page' => false], []])]
+    #[TestWith([['batch_page' => true], []])]
+    #[TestWith(['ROLE_ADMIN', ['ROLE_ADMIN']])]
+    #[TestWith([['ROLE_ADMIN'], ['ROLE_ADMIN']])]
+    #[TestWith([false, []])]
+    public function testPermissionsAreNeverWiderThanWritten(mixed $permissions, array $expected): void
+    {
+        $config = AiAltConfig::fromArray([
+            'permissions' => $permissions,
+        ]);
+
+        self::assertSame($expected, $config->batchPagePermissions);
+        self::assertSame($expected !== [], $config->allowsBatchPage(static fn (string $permission): bool => true));
+        self::assertFalse($config->allowsBatchPage(static fn (string $permission): bool => $permission === 'ROLE_EDITOR'));
     }
 
     public function testContentTypeAllowList(): void
