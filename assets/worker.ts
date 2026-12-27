@@ -152,8 +152,10 @@ export async function dropOldFiles(modelHost: string, model: string, revision: s
 
     const cache = await caches.open(env.cacheKey);
     const repository = `${trimTrailing(modelHost, /\//)}/${model}/resolve/`;
+    // As in the URLs of Transformers.js: `refs/pr/3` is one path segment.
+    const current = `${repository}${encodeURIComponent(revision)}/`;
     for (const request of await cache.keys()) {
-        const isOldModel = request.url.startsWith(repository) && !request.url.startsWith(`${repository}${revision}/`);
+        const isOldModel = request.url.startsWith(repository) && !request.url.startsWith(current);
         if (isOldModel || request.url.includes('/ort-wasm-simd-threaded')) {
             await cache.delete(request);
         }

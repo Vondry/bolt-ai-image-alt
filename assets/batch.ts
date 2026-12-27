@@ -51,7 +51,7 @@ export interface BatchDeps {
     t: Translate;
 }
 
-/** Matches the server's maximum: one request (one scan of all content) for typical sites. */
+/** Matches the server's maximum: one request for typical sites. */
 const PAGE_SIZE = 2000;
 
 /** What the `code` of a refused save means; the server's own `message` is English. */
@@ -198,10 +198,9 @@ export class BatchRunner {
 
     private async fetchAll(token: number): Promise<MissingItem[]> {
         const items: MissingItem[] = [];
-        let offset = 0;
-        let total = Infinity;
+        let offset: number | null = 0;
 
-        while (offset < total && token === this.loadToken) {
+        while (offset !== null && token === this.loadToken) {
             const url = new URL(this.batch.missingUrl, globalThis.location?.href ?? 'http://localhost/');
             url.searchParams.set('offset', String(offset));
             url.searchParams.set('limit', String(PAGE_SIZE));
@@ -214,13 +213,10 @@ export class BatchRunner {
                 throw new Error(`HTTP ${response.status}`);
             }
 
-            const page = (await response.json()) as { items: MissingItem[]; total: number };
+            // A page can be empty although there are more: its records are not for this user.
+            const page = (await response.json()) as { items: MissingItem[]; next?: number | null };
             items.push(...page.items);
-            total = page.total;
-            offset += PAGE_SIZE;
-            if (page.items.length === 0) {
-                break;
-            }
+            offset = page.next ?? null;
         }
 
         return items;

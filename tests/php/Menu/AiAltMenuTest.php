@@ -20,14 +20,34 @@ final class AiAltMenuTest extends TestCase
      */
     private function menu(array $config, bool $granted): MenuItem
     {
-        $urlGenerator = self::createStub(UrlGeneratorInterface::class);
-        $urlGenerator->method('generate')
-            ->willReturn('/bolt/ai-alt/batch');
-
         $authorization = $this->createMock(AuthorizationCheckerInterface::class);
         $authorization->method('isGranted')
             ->with('ROLE_EDITOR')
             ->willReturn($granted);
+
+        return $this->build($config, $authorization);
+    }
+
+    /**
+     * @param array<string, mixed> $config
+     */
+    private function menuFor(string $role, array $config): MenuItem
+    {
+        $authorization = self::createStub(AuthorizationCheckerInterface::class);
+        $authorization->method('isGranted')
+            ->willReturnCallback(static fn (mixed $attribute): bool => $attribute === $role);
+
+        return $this->build($config, $authorization);
+    }
+
+    /**
+     * @param array<string, mixed> $config
+     */
+    private function build(array $config, AuthorizationCheckerInterface $authorization): MenuItem
+    {
+        $urlGenerator = self::createStub(UrlGeneratorInterface::class);
+        $urlGenerator->method('generate')
+            ->willReturn('/bolt/ai-alt/batch');
 
         $loader = self::createStub(AiAltConfigLoader::class);
         $loader->method('load')
@@ -51,6 +71,18 @@ final class AiAltMenuTest extends TestCase
     public function testHiddenWithoutPermission(): void
     {
         self::assertNull($this->menu([], false)->getChild('AI ALT'));
+    }
+
+    public function testFollowsAListOfRoles(): void
+    {
+        $config = [
+            'permissions' => [
+                'batch_page' => ['ROLE_ADMIN', 'ROLE_CHIEF_EDITOR'],
+            ],
+        ];
+
+        self::assertNull($this->menuFor('ROLE_EDITOR', $config)->getChild('AI ALT'));
+        self::assertNotNull($this->menuFor('ROLE_CHIEF_EDITOR', $config)->getChild('AI ALT'));
     }
 
     public function testHiddenWhenDisabled(): void

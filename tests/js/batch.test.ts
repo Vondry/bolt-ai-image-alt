@@ -49,7 +49,6 @@ function setup(
     document.body.innerHTML = '<div id="ai-alt-batch"></div>';
     const container = document.getElementById('ai-alt-batch')!;
     const pages = options.pages ?? [[item(1), item(2)]];
-    const total = pages.flat().length;
     const saved: Record<string, unknown>[] = [];
 
     const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
@@ -58,8 +57,8 @@ function setup(
             saved.push(body);
             return options.save ? options.save(body) : jsonResponse({ status: 'saved' });
         }
-        const offset = Number(new URL(url).searchParams.get('offset'));
-        return jsonResponse({ items: pages[offset / 2000] ?? [], total });
+        const page = Number(new URL(url).searchParams.get('offset')) / 2000;
+        return jsonResponse({ items: pages[page] ?? [], next: page + 1 < pages.length ? (page + 1) * 2000 : null });
     });
 
     const generate = vi.fn(
@@ -129,10 +128,17 @@ describe('BatchRunner', () => {
         expect(s.fetchMock).toHaveBeenCalledTimes(1);
     });
 
-    it('stops paging on an empty page', async () => {
-        const s = setup();
-        s.fetchMock.mockImplementationOnce(async () => jsonResponse({ items: [], total: 10 }));
+    it('goes on after a page of records that the user may not edit', async () => {
+        const s = setup({ pages: [[], [item(1)]] });
         await s.runner.load();
+        expect(s.runner.rows).toHaveLength(1);
+        expect(s.fetchMock).toHaveBeenCalledTimes(2);
+    });
+
+    it('stops paging when there is no next page', async () => {
+        const s = setup({ pages: [[]] });
+        await s.runner.load();
+        expect(s.fetchMock).toHaveBeenCalledTimes(1);
         expect(s.runner.rows).toHaveLength(0);
         expect(s.container.querySelector('tbody')?.textContent).toBe('All images have an ALT text.');
     });
@@ -332,7 +338,7 @@ describe('BatchRunner loading', () => {
         const s = setup();
         const slow = deferred<Response>();
         s.fetchMock.mockImplementationOnce(() => slow.promise);
-        s.fetchMock.mockImplementationOnce(async () => jsonResponse({ items: [item(9, { contentType: 'entries' })], total: 1 }));
+        s.fetchMock.mockImplementationOnce(async () => jsonResponse({ items: [item(9, { contentType: 'entries' })], next: null }));
 
         const first = s.runner.load();
         const start = s.container.querySelector<HTMLButtonElement>('.ai-alt-batch__toolbar .btn-primary')!;
@@ -344,7 +350,7 @@ describe('BatchRunner loading', () => {
         await second;
         expect(start.disabled).toBe(false);
 
-        slow.resolve(jsonResponse({ items: [item(1), item(2)], total: 2 }));
+        slow.resolve(jsonResponse({ items: [item(1), item(2)], next: null }));
         await first;
 
         expect(s.runner.rows.map(row => row.item.contentId)).toEqual([9]);
@@ -377,7 +383,7 @@ describe('BatchRunner loading', () => {
         const runner = new BatchRunner(document.getElementById('ai-alt-batch')!, batchConfig, config({ thumbsBase: '/cms/thumbs' }), {
             provider: { generate, localize: vi.fn() },
             primeTranslator: vi.fn(),
-            fetch: vi.fn(async () => jsonResponse({ items: [item(1)], total: 1 })),
+            fetch: vi.fn(async () => jsonResponse({ items: [item(1)], next: null })),
             t: createTranslator('en'),
         });
         await runner.load();
@@ -591,7 +597,7 @@ describe('bootBatch', () => {
     });
 
     it('boots from the page config', async () => {
-        const fetchMock = vi.fn(async () => jsonResponse({ items: [item(1)], total: 1 }));
+        const fetchMock = vi.fn(async () => jsonResponse({ items: [item(1)], next: null }));
         vi.stubGlobal('fetch', fetchMock);
         document.body.innerHTML = `<div id="ai-alt-batch"></div><script type="application/json" id="ai-alt-config">${JSON.stringify(
             config({ batch: batchConfig }),
@@ -642,7 +648,7 @@ describe('BatchRunner when the session has ended', () => {
                 saved.push((JSON.parse(init.body as string) as { alt: string }).alt);
                 return jsonResponse({ status: 'saved' });
             }
-            return url.includes('/token') ? jsonResponse({ token: session.token }) : jsonResponse({ items: [item(1)], total: 1 });
+            return url.includes('/token') ? jsonResponse({ token: session.token }) : jsonResponse({ items: [item(1)], next: null });
         });
 
         return { ...s, session, saved };

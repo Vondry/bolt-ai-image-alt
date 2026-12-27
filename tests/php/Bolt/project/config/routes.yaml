@@ -1,0 +1,3 @@
+frontend:
+  resource: '../vendor/bolt/core/src/Controller/Frontend/'
+  type: attribute

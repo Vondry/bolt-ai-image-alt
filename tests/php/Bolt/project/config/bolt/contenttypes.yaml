@@ -1,0 +1,29 @@
+pages:
+  name: Pages
+  singular_name: Page
+  locales: [cs, en]
+  fields:
+    title: { type: text, localize: true }
+    slug: { type: slug, uses: title }
+    image: { type: image }
+    blocks:
+      type: collection
+      fields:
+        block:
+          type: set
+          fields:
+            text: { type: text }
+
+# Its title comes from a set.
+people:
+  name: People
+  singular_name: Person
+  title_format: '{name} ({id})'
+  fields:
+    name:
+      type: set
+      fields:
+        first: { type: text }
+        last: { type: text }
+    slug: { type: slug }
+    image: { type: image }

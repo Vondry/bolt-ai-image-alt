@@ -28,10 +28,11 @@ interface ContentSource
      * only until the next one is asked for.
      *
      * @param list<int> $ids
+     * @param bool $complete with sets and collections, which cost queries for each record
      *
      * @return iterable<Content>
      */
-    public function byIds(array $ids): iterable;
+    public function byIds(array $ids, bool $complete = false): iterable;
 
     public function find(int $id): ?Content;
 }

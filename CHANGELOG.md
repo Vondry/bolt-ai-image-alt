@@ -6,6 +6,47 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-27
+
+### Upgrading
+
+- Run `bin/console extensions:configure` and clear the cache, as after every update.
+- `permissions.batch_page` can be a list of roles. Until now a list was ignored, and the batch page was
+  open to every editor. If your setting is a list, it takes effect now. Other values that are not a role,
+  such as `false`, close the page for everybody. Without the setting, or when it is empty, it stays
+  `ROLE_EDITOR`.
+- If your site has its own voter for the `edit` permission: on the list of the batch page it gets the
+  records without their sets and collections. When a text is saved, it gets the complete record.
+
+### Changed
+
+- `/bolt/ai-alt/missing`, which the batch page reads the list from, answers with `next`, the offset of
+  the next page or `null`, instead of `total`.
+
+### Fixed
+
+- `model_revision` with a slash, such as `refs/pr/3`: the model was removed from the browser's cache
+  right after it was loaded, and downloaded again each time.
+
+### Security
+
+- A user who logged out in another tab while the list of the batch page was loading could be logged in
+  again by its answer.
+- A list of roles in `permissions.batch_page` is no longer ignored (see Upgrading).
+
+### Performance
+
+- The list of missing texts is also fast when most records have none, as after the installation: Bolt no
+  longer runs queries for the sets and collections of each record, and each request loads only the
+  records of its own part of the list. In a test with 10,000 records it took 5 seconds instead of 34.
+- The user's other backend pages no longer wait for the list. The fix in 1.1.0 worked only until the
+  first record with a missing text.
+
+### Development
+
+- The list is tested through Bolt's own kernel, with its firewall, voters and PHP's sessions.
+- PHPUnit ignores deprecations that one dependency causes in another, such as Bolt's on PHP 8.6.
+
 ## [1.1.1] - 2026-12-26
 
 ### Changed
@@ -191,7 +232,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   generation after upload, a batch page for missing alts, an "AI – please
   review" marker and a UI in 11 languages.
 
-[Unreleased]: https://github.com/Vondry/bolt-ai-image-alt/compare/v1.1.1...HEAD
+[Unreleased]: https://github.com/Vondry/bolt-ai-image-alt/compare/v1.2.0...HEAD
+[1.2.0]: https://github.com/Vondry/bolt-ai-image-alt/compare/v1.1.1...v1.2.0
 [1.1.1]: https://github.com/Vondry/bolt-ai-image-alt/compare/v1.1.0...v1.1.1
 [1.1.0]: https://github.com/Vondry/bolt-ai-image-alt/compare/v1.0.8...v1.1.0
 [1.0.8]: https://github.com/Vondry/bolt-ai-image-alt/compare/v1.0.7...v1.0.8

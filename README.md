@@ -77,10 +77,11 @@ contenttypes:
   include: []
   exclude: []
 permissions:
-  batch_page: ROLE_EDITOR
+  batch_page: ROLE_EDITOR     # or a list, one of them is enough: [ROLE_ADMIN, ROLE_CHIEF_EDITOR]
 ```
 
-Saving from the batch page also requires the `edit` permission on each record.
+An empty list for `batch_page`, or a value that is neither a role nor a list, closes the batch page for everybody.
+The page shows and saves only records for which the user has the `edit` permission.
 
 ### Browser support
 

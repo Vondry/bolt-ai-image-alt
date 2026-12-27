@@ -14,6 +14,8 @@ use JsonException;
 use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
+use Symfony\Component\HttpFoundation\Session\Session;
+use Symfony\Component\HttpFoundation\Session\Storage\MockArraySessionStorage;
 use Symfony\Component\Routing\Attribute\Route;
 use Symfony\Component\Routing\Generator\UrlGeneratorInterface;
 use Symfony\Component\Security\Csrf\CsrfToken;
@@ -48,7 +50,7 @@ class BatchController extends ExtensionController
     public function batch(Request $request, AiAltConfigLoader $configLoader, MissingAltFinder $finder): Response
     {
         $config = $configLoader->load();
-        $this->denyAccessUnlessGranted($config->batchPagePermission);
+        $this->denyUnlessBatchPageIsAllowed($config);
 
         // No counting here: that would scan all content, and the page loads the
         // full list from /missing right away anyway (counts are derived there).
@@ -87,32 +89,28 @@ class BatchController extends ExtensionController
     #[Route('/missing', name: 'missing', methods: [Request::METHOD_GET])]
     public function missing(Request $request, AiAltConfigLoader $configLoader, MissingAltFinder $finder): JsonResponse
     {
-        $this->denyAccessUnlessGranted($configLoader->load()->batchPagePermission);
+        $this->denyUnlessBatchPageIsAllowed($configLoader->load());
 
         $contentType = $request->query->getString('contenttype');
         $contentType = $contentType !== '' ? $contentType : null;
         $offset = max(0, $request->query->getInt('offset'));
         $limit = min(self::MAX_LIMIT, max(1, $request->query->getInt('limit', self::MAX_LIMIT)));
 
-        // PHP runs one request of a session at a time, and nothing below writes to it.
-        if ($request->hasSession()) {
-            $request->getSession()
-                ->save();
-        }
+        self::closeSession($request);
 
         // Only records the user may edit: saving would be refused anyway, and
         // titles/filenames of other records are none of their business.
-        $items = $finder->find($contentType, $this->canEdit(...));
-        $page = array_slice($items, $offset, $limit);
+        ['items' => $items, 'next' => $next] = $finder->page($contentType, $this->canEdit(...), $offset, $limit);
 
-        foreach ($page as &$item) {
+        foreach ($items as &$item) {
             $item['editUrl'] = $this->generateUrl('bolt_content_edit', ['id' => $item['contentId'], 'edit_locale' => $item['locale']], UrlGeneratorInterface::ABSOLUTE_PATH);
         }
         unset($item);
 
         return $this->json([
-            'items' => $page,
-            'total' => count($items),
+            'items' => $items,
+            // Not a total: that would take the permission check of every record.
+            'next' => $next,
             'offset' => $offset,
             'limit' => $limit,
         ]);
@@ -125,7 +123,7 @@ class BatchController extends ExtensionController
     #[Route('/token', name: 'token', methods: [Request::METHOD_GET])]
     public function token(AiAltConfigLoader $configLoader): JsonResponse
     {
-        $this->denyAccessUnlessGranted($configLoader->load()->batchPagePermission);
+        $this->denyUnlessBatchPageIsAllowed($configLoader->load());
 
         return $this->json([
             'token' => $this->csrfTokenManager->getToken(self::CSRF_TOKEN_ID)
@@ -138,7 +136,7 @@ class BatchController extends ExtensionController
     {
         // Same gates as the batch page itself.
         $config = $configLoader->load();
-        if (! $config->enabled || ! $this->isGranted($config->batchPagePermission)) {
+        if (! $config->enabled || ! $config->allowsBatchPage($this->isGranted(...))) {
             return $this->error('not-allowed', 'The AI ALT batch page is disabled or not available to you.', Response::HTTP_FORBIDDEN);
         }
 
@@ -216,6 +214,37 @@ class BatchController extends ExtensionController
         $withoutTags = preg_replace('#</?[a-z][^<>]*>|<!--.*?-->#isu', ' ', $alt) ?? '';
 
         return mb_trim(preg_replace('/[\s\p{Cc}]+/u', ' ', $withoutTags) ?? '');
+    }
+
+    /**
+     * Lets the user's other pages run during the scan: PHP runs one request of a session at a time.
+     *
+     * Closing the session is not enough, because whoever uses it afterwards opens it again. Symfony does at
+     * the end of every request, to write the login back, and would so log a user in again who has logged out
+     * in another tab in the meantime. The rest of this request gets a copy in memory instead, which nobody
+     * stores.
+     */
+    private static function closeSession(Request $request): void
+    {
+        if (! $request->hasSession()) {
+            return;
+        }
+
+        $session = $request->getSession();
+        $storage = new MockArraySessionStorage($session->getName());
+        $storage->setId($session->getId());
+        $copy = new Session($storage);
+        $copy->replace($session->all());
+
+        $session->save();
+        $request->setSession($copy);
+    }
+
+    private function denyUnlessBatchPageIsAllowed(AiAltConfig $config): void
+    {
+        if (! $config->allowsBatchPage($this->isGranted(...))) {
+            throw $this->createAccessDeniedException();
+        }
     }
 
     private function canEdit(Content $content): bool

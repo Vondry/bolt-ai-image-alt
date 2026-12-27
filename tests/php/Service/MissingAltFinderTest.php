@@ -8,8 +8,11 @@ use Bolt\Configuration\Config;
 use Bolt\Configuration\Content\ContentType;
 use Bolt\Entity\Content;
 use Bolt\Entity\Field\ImageField;
+use Bolt\Twig\ContentExtension;
 use Illuminate\Support\Collection;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
+use RuntimeException;
 use Tomvondracek\AiAlt\AiAltConfig;
 use Tomvondracek\AiAlt\AiAltConfigLoader;
 use Tomvondracek\AiAlt\Service\FieldMetaProvider;
@@ -21,6 +24,8 @@ final class MissingAltFinderTest extends TestCase
 {
     /** @var list<string> filenames that no longer exist on disk */
     private array $missingFiles = [];
+
+    private ?ContentExtension $contentExtension = null;
 
     /**
      * @param list<Content> $contents
@@ -61,7 +66,7 @@ final class MissingAltFinderTest extends TestCase
         $fileLocator->method('exists')
             ->willReturnCallback(fn (string $filename): bool => ! in_array($filename, $this->missingFiles, true));
 
-        return new MissingAltFinder($boltConfig, Fixtures::source($contents), new FieldMetaProvider(), $loader, $fileLocator, 'cs');
+        return new MissingAltFinder($boltConfig, Fixtures::source($contents), new FieldMetaProvider(), $loader, $fileLocator, 'cs', $this->contentExtension ?? self::createStub(ContentExtension::class));
     }
 
     private function page(int $id): Content
@@ -204,7 +209,88 @@ final class MissingAltFinderTest extends TestCase
 
     public function testTitleFallsBackToId(): void
     {
-        self::assertSame('#12', MissingAltFinder::title(Fixtures::content(12)));
+        $this->contentExtension = self::createStub(ContentExtension::class);
+        $this->contentExtension->method('getAnyTitle')
+            ->willThrowException(new RuntimeException('The theme has an error'));
+
+        self::assertSame('#12', $this->finder([$this->page(12)])->find()[0]['title']);
+    }
+
+    /**
+     * Only the records of a page are loaded, so `next` is all that the server knows about the rest.
+     */
+    public function testPages(): void
+    {
+        $entry = Fixtures::content(9, Fixtures::contentType(['name' => 'Entries', 'slug' => 'entries', 'locales' => []]));
+        Fixtures::addImage($entry, 'image', ['cs' => ['filename' => 'e.jpg']]);
+        $finder = $this->finder([$this->page(1), $this->page(2), $entry]);
+        $all = array_column($finder->find(), 'key');
+        self::assertCount(7, $all);
+
+        foreach ([1, 2, 3, 6, 7, 100] as $limit) {
+            $keys = [];
+            $offset = 0;
+            while ($offset !== null) {
+                $page = $finder->page(offset: $offset, limit: $limit);
+                self::assertLessThanOrEqual($limit, count($page['items']));
+                $keys = [...$keys, ...array_column($page['items'], 'key')];
+                self::assertGreaterThan($offset, $page['next'] ?? PHP_INT_MAX);
+                $offset = $page['next'];
+            }
+
+            self::assertSame($all, $keys, "{$limit} at a time");
+        }
+
+        self::assertSame([
+            'items' => [],
+            'next' => null,
+        ], $finder->page(offset: 50, limit: 10));
+    }
+
+    public function testAPageWithoutEditableRecordsIsNotTheLast(): void
+    {
+        $finder = $this->finder([$this->page(1), $this->page(2)]);
+        $canEdit = static fn (Content $content): bool => $content->getId() === 2;
+
+        self::assertSame([
+            'items' => [],
+            'next' => 3,
+        ], $finder->page(canEdit: $canEdit, limit: 3));
+        self::assertSame([2, 2, 2], array_column($finder->page(canEdit: $canEdit, offset: 3, limit: 3)['items'], 'contentId'));
+    }
+
+    /**
+     * Sets and collections cost queries for each record.
+     */
+    #[TestWith(['{title}', false])]
+    #[TestWith(['{title} ({id}, {status}, {author})', false])]
+    #[TestWith(['{address}', true])]
+    #[TestWith(['{title} {blocks}', true])]
+    #[TestWith(['{excerpt}', true])]
+    #[TestWith([null, true])]
+    public function testOnlyATitleFromAllFieldsNeedsSetsAndCollections(?string $format, bool $expected): void
+    {
+        $contentTypes = $this->finder([], contentTypes: [
+            'pages' => Fixtures::contentType([
+                'title_format' => $format,
+                'fields' => [
+                    'title' => [
+                        'type' => 'text',
+                    ],
+                    'image' => [
+                        'type' => 'image',
+                    ],
+                    'address' => [
+                        'type' => 'set',
+                    ],
+                    'blocks' => [
+                        'type' => 'collection',
+                    ],
+                ],
+            ]),
+        ])->contentTypes();
+
+        self::assertSame($expected, $contentTypes['pages']['titleNeedsAllFields']);
     }
 
     public function testSkipsImagesWhoseFileNoLongerExists(): void
@@ -235,11 +321,9 @@ final class MissingAltFinderTest extends TestCase
 
     public function testBuildsTheTitleOncePerRecord(): void
     {
-        $content = $this->getMockBuilder(Content::class)->onlyMethods(['getExtras'])->getMock();
-        $content->expects(self::once())->method('getExtras')->willReturn(['title' => '<b>Bagry</b>']);
-        $content->setId(5);
-        $content->setContentType('pages');
-        $content->setDefinition(Fixtures::contentType());
+        $content = Fixtures::content(5);
+        $this->contentExtension = $this->createMock(ContentExtension::class);
+        $this->contentExtension->expects(self::once())->method('getAnyTitle')->with($content)->willReturn('<b>Bagry</b>');
         Fixtures::addImagelist($content, 'gallery', ['cs' => [['filename' => 'a.jpg'], ['filename' => 'b.jpg'], ['filename' => 'c.jpg']]]);
 
         self::assertSame(['Bagry', 'Bagry', 'Bagry'], array_column($this->finder([$content])->find(), 'title'));

@@ -1,0 +1,9 @@
+# Bolt writes the extensions it finds into this file, and reads it the next time. This is what it writes.
+services:
+  _defaults:
+    autowire: true
+    autoconfigure: true
+    bind: {  }
+  Tomvondracek\AiAlt\:
+    resource: '../vendor/tomvondracek/bolt-ai-image-alt/src/*'
+    exclude: '../vendor/tomvondracek/bolt-ai-image-alt/src/{Entity,Exception}'

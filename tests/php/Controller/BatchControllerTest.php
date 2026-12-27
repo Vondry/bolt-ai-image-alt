@@ -135,8 +135,11 @@ final class BatchControllerTest extends TestCase
             $items,
             static fn (array $item): bool => $canEdit === null || $canEdit(Fixtures::content(is_int($item['contentId'] ?? null) ? $item['contentId'] : 0)) === true
         ));
-        $finder->method('find')
-            ->willReturnCallback(static fn (?string $contentType = null, ?callable $canEdit = null): array => $filter($canEdit));
+        $finder->method('page')
+            ->willReturnCallback(static fn (?string $contentType, ?callable $canEdit, int $offset, int $limit): array => [
+                'items' => array_slice($filter($canEdit), $offset, $limit),
+                'next' => count($items) > $offset + $limit ? $offset + $limit : null,
+            ]);
 
         return $finder;
     }
@@ -303,6 +306,62 @@ final class BatchControllerTest extends TestCase
             ->batch(new Request(), $this->loader(['permissions' => ['batch_page' => 'ROLE_ADMIN']]), $this->finder());
     }
 
+    /**
+     * @return iterable<string, array{mixed}> settings that name other roles, or none that can be understood
+     */
+    public static function permissionsWithoutEditors(): iterable
+    {
+        yield 'a list, as in permissions.yaml' => [['batch_page' => ['ROLE_ADMIN']]];
+        yield 'several roles' => [['batch_page' => ['ROLE_ADMIN', 'ROLE_CHIEF_EDITOR']]];
+        yield 'a list with junk' => [['batch_page' => ['', null, 5, ['ROLE_EDITOR'], 'ROLE_ADMIN']]];
+        yield 'an empty list' => [['batch_page' => []]];
+        yield 'off' => [['batch_page' => false]];
+        yield 'a number' => [['batch_page' => 5]];
+        yield 'on the wrong level' => ['ROLE_ADMIN'];
+    }
+
+    #[DataProvider('permissionsWithoutEditors')]
+    public function testEditorsStayOutWhenTheSettingDoesNotNameThem(mixed $permissions): void
+    {
+        $loader = $this->loader([
+            'permissions' => $permissions,
+        ]);
+        $finder = self::createStub(MissingAltFinder::class);
+        $controller = $this->controller();
+
+        $open = [];
+        foreach ([
+            'batch' => static fn (): Response => $controller->batch(new Request(), $loader, $finder),
+            'missing' => static fn (): Response => $controller->missing(new Request(), $loader, $finder),
+            'token' => static fn (): Response => $controller->token($loader),
+        ] as $route => $call) {
+            try {
+                $call();
+                $open[] = $route;
+            } catch (AccessDeniedException) {
+            }
+        }
+
+        self::assertSame([], $open);
+        self::assertSame(403, $controller->save(
+            $this->saveRequest(self::payload()),
+            Fixtures::source([Fixtures::content(5)]),
+            $this->writer(expectedCalls: 0),
+            $loader
+        )->getStatusCode());
+    }
+
+    public function testOneRoleOfTheListIsEnough(): void
+    {
+        $loader = $this->loader([
+            'permissions' => [
+                'batch_page' => ['ROLE_ADMIN', 'ROLE_EDITOR'],
+            ],
+        ]);
+
+        self::assertSame(200, $this->controller()->token($loader)->getStatusCode());
+    }
+
     public function testMissingReturnsPagedItemsWithEditLinks(): void
     {
         $items = [];
@@ -313,7 +372,7 @@ final class BatchControllerTest extends TestCase
         $request = new Request(['offset' => '1', 'limit' => '2', 'contenttype' => 'pages']);
         $data = self::decode($this->controller()->missing($request, $this->loader(), $this->finder($items)));
 
-        self::assertSame(5, $data['total']);
+        self::assertSame(3, $data['next']);
         self::assertSame(1, $data['offset']);
         self::assertSame(2, $data['limit']);
         $items = self::items($data);
@@ -331,7 +390,7 @@ final class BatchControllerTest extends TestCase
         }
 
         $data = self::decode($this->controller()->missing(new Request(), $this->loader(), $this->finder($items)));
-        self::assertSame(1, $data['total']);
+        self::assertNull($data['next']);
         self::assertSame([2], array_column(self::items($data), 'contentId'));
     }
 
@@ -340,7 +399,7 @@ final class BatchControllerTest extends TestCase
         $finder = $this->createMock(MissingAltFinder::class);
         $finder->method('contentTypes')
             ->willReturn([]);
-        $finder->expects(self::never())->method('find');
+        $finder->expects(self::never())->method('page');
 
         $this->controller()
             ->batch(new Request(), $this->loader(), $finder);
@@ -573,11 +632,14 @@ final class BatchControllerTest extends TestCase
                 $calls[] = 'session closed';
             });
         $finder = self::createStub(MissingAltFinder::class);
-        $finder->method('find')
+        $finder->method('page')
             ->willReturnCallback(static function () use (&$calls): array {
                 $calls[] = 'scan';
 
-                return [];
+                return [
+                    'items' => [],
+                    'next' => null,
+                ];
             });
         $request = new Request();
         $request->setSession($session);
