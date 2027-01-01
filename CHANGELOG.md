@@ -6,6 +6,24 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.2.1] - 2027-01-01
+
+### Changed
+
+- Updated `@huggingface/transformers` to 4.4.0 and rebuilt the browser files in `public/`
+  (`public/ai-alt.worker.js` and the ONNX Runtime WASM files in `public/ort/`).
+
+### Development
+
+- Added a 3-day release age cooldown for npm (`.npmrc`: `min-release-age=3`) and Dependabot
+  (`cooldown.default-days: 3`) to reduce supply-chain risk.
+- Temporarily ignored the two `api-platform/core` advisories (`PKSA-y368-ctxy-f5hd`,
+  `PKSA-18x2-3py2-6t3d`) already fixed in 4.3.24 (`api-platform/core#9107`) while their metadata
+  still lists `<4.4.13`.
+- Development dependencies updated: Bolt Core 6.1.11, PHPUnit 12.5.52, ECS 13.4.2, Rector 2.9.8,
+  and `typescript-eslint` 8.79.0.
+- Restored missing `@img/sharp-*` optional platform entries in `package-lock.json`.
+
 ## [1.2.0] - 2026-12-27
 
 ### Upgrading
@@ -232,7 +250,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   generation after upload, a batch page for missing alts, an "AI – please
   review" marker and a UI in 11 languages.
 
-[Unreleased]: https://github.com/Vondry/bolt-ai-image-alt/compare/v1.2.0...HEAD
+[Unreleased]: https://github.com/Vondry/bolt-ai-image-alt/compare/v1.2.1...HEAD
+[1.2.1]: https://github.com/Vondry/bolt-ai-image-alt/compare/v1.2.0...v1.2.1
 [1.2.0]: https://github.com/Vondry/bolt-ai-image-alt/compare/v1.1.1...v1.2.0
 [1.1.1]: https://github.com/Vondry/bolt-ai-image-alt/compare/v1.1.0...v1.1.1
 [1.1.0]: https://github.com/Vondry/bolt-ai-image-alt/compare/v1.0.8...v1.1.0
